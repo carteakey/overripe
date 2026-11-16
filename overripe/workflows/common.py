@@ -12,17 +12,17 @@ from typing import List
 
 from dotenv import load_dotenv
 
-from nanoghibli.core import styles
-from nanoghibli.core.catalog import (
+from overripe.core import styles
+from overripe.core.catalog import (
     model_label,
     model_provider,
     normalize_stylizer_model,
     normalize_stylizer_models,
     rotation_signature,
 )
-from nanoghibli.core.client import get_genai_client
-from nanoghibli.core.config import load_config, pick
-from nanoghibli.core.models import QuotaExceededError, UsageMetrics
+from overripe.core.client import get_genai_client
+from overripe.core.config import load_config, pick
+from overripe.core.models import QuotaExceededError, UsageMetrics
 
 CACHE_BASE = os.path.join("data", "cache")
 OUTPUT_BASE = os.path.join("data", "output")

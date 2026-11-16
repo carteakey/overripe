@@ -7,7 +7,7 @@ from pathlib import Path
 from PIL import Image
 
 
-from nanoghibli.workflows.sequence import (  # noqa: E402
+from overripe.workflows.sequence import (  # noqa: E402
     _apply_sequence_preset,
     _crop_black_borders,
     _write_normalized_frame,

@@ -166,7 +166,7 @@ def build_stills_trailer(
 
 
 def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(prog="nanoghibli stills", description="Build a stills-only trailer from stylized images and source audio.")
+    parser = argparse.ArgumentParser(prog="overripe stills", description="Build a stills-only trailer from stylized images and source audio.")
     parser.add_argument("--image_dir", required=True)
     parser.add_argument("--audio_source", required=True)
     parser.add_argument("--output", required=True)

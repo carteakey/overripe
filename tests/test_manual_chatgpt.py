@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 
-from nanoghibli.core.manual import MANIFEST_FILENAME, manual_upload_path, queue_manual_frames
+from overripe.core.manual import MANIFEST_FILENAME, manual_upload_path, queue_manual_frames
 
 
 class TestManualChatGPTFallback(unittest.TestCase):

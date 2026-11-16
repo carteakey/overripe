@@ -4,7 +4,7 @@ import threading
 import unittest
 
 
-from nanoghibli.core.models import UsageMetrics
+from overripe.core.models import UsageMetrics
 
 
 class _Meta:

@@ -5,9 +5,9 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 
-from nanoghibli.core.client import resolve_genai_config, get_genai_client
-from nanoghibli.core import stylize as stylizer
-from nanoghibli.video import veo as veo_animator
+from overripe.core.client import resolve_genai_config, get_genai_client
+from overripe.core import stylize as stylizer
+from overripe.video import veo as veo_animator
 class TestGenaiClientConfig(unittest.TestCase):
     def setUp(self):
         self.env_backup = dict(os.environ)

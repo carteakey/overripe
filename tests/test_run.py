@@ -1,4 +1,4 @@
-"""The shared engine, nanoghibli.core.run.stylize_scenes, with the provider calls mocked."""
+"""The shared engine, overripe.core.run.stylize_scenes, with the provider calls mocked."""
 import os
 import shutil
 import tempfile
@@ -7,11 +7,11 @@ from unittest.mock import MagicMock, patch
 
 from PIL import Image
 
-from nanoghibli.core import styles
-from nanoghibli.core.models import UsageMetrics
-from nanoghibli.core.run import stylize_scenes
-from nanoghibli.core.stylize import get_file_hash
-from nanoghibli.core.catalog import model_cache_slug
+from overripe.core import styles
+from overripe.core.models import UsageMetrics
+from overripe.core.run import stylize_scenes
+from overripe.core.stylize import get_file_hash
+from overripe.core.catalog import model_cache_slug
 
 FLASH = "gemini-3.1-flash-image-preview"
 
@@ -46,8 +46,8 @@ class TestStylizeScenes(unittest.TestCase):
             return got
         fake_stylize.calls = []
         saves = []
-        with patch("nanoghibli.core.run.get_scene_description", return_value="a thing"), \
-             patch("nanoghibli.core.run.stylize_frames", side_effect=fake_stylize):
+        with patch("overripe.core.run.get_scene_description", return_value="a thing"), \
+             patch("overripe.core.run.stylize_frames", side_effect=fake_stylize):
             frames = stylize_scenes(
                 kw.pop("client", _client()), self.scenes, model_ids=[FLASH], style=style, stylized_dir=self.out,
                 cache_dir=cache_dir, session_dir=self.d, metrics=UsageMetrics(), save_progress=lambda: saves.append(1), **kw,
@@ -91,14 +91,14 @@ class TestStylizeScenes(unittest.TestCase):
 
     def test_batch_on_vertex_falls_back_to_concurrent(self):
         style = styles.PRESETS["painterly"]
-        with patch("nanoghibli.core.run.batch_stylizer.run_stylize_batch") as batch:
+        with patch("overripe.core.run.batch_stylizer.run_stylize_batch") as batch:
             _, calls, _ = self._run(style, os.path.join(self.d, "cache", style.slug), client=_client(vertex=True), batch=True)
         batch.assert_not_called()
         self.assertEqual(len(calls), 2)
 
     def test_batch_sends_the_style_prompt_with_the_description(self):
         style = styles.PRESETS["watercolor"]
-        with patch("nanoghibli.core.run.batch_stylizer.run_stylize_batch", return_value=[]) as batch:
+        with patch("overripe.core.run.batch_stylizer.run_stylize_batch", return_value=[]) as batch:
             self._run(style, os.path.join(self.d, "cache", style.slug), batch=True)
         items = batch.call_args.args[1]
         self.assertEqual({i["prompt"] for i in items}, {styles.scene_prompt(style, "a thing")})

@@ -16,12 +16,12 @@ import shutil
 from collections import defaultdict
 from typing import Callable, List, Optional
 
-from nanoghibli.core import batch as batch_stylizer
-from nanoghibli.core import styles
-from nanoghibli.core.catalog import model_cache_slug, model_label, model_provider
-from nanoghibli.core.manual import queue_manual_frames
-from nanoghibli.core.models import UsageMetrics
-from nanoghibli.core.stylize import get_file_hash, get_scene_description, stylize_frames
+from overripe.core import batch as batch_stylizer
+from overripe.core import styles
+from overripe.core.catalog import model_cache_slug, model_label, model_provider
+from overripe.core.manual import queue_manual_frames
+from overripe.core.models import UsageMetrics
+from overripe.core.stylize import get_file_hash, get_scene_description, stylize_frames
 
 
 def stylize_scenes(

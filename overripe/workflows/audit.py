@@ -141,7 +141,7 @@ def draw_contact_sheet(
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="nanoghibli audit", description="Audit trailer still-frame sets and build contact sheets.")
+    parser = argparse.ArgumentParser(prog="overripe audit", description="Audit trailer still-frame sets and build contact sheets.")
     parser.add_argument("--source_dir", required=True)
     parser.add_argument("--stylized_dir", required=True)
     parser.add_argument("--output_dir", required=True)

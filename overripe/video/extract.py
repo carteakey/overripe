@@ -7,8 +7,8 @@ from typing import Tuple, List
 from scenedetect import detect, ContentDetector
 from tqdm import tqdm
 
-from nanoghibli.core.models import Scene, FrameInfo
-from nanoghibli.core.inputs import SUPPORTED_PHOTO_EXTENSIONS, get_photos_from_directory  # noqa: F401  (re-exported)
+from overripe.core.models import Scene, FrameInfo
+from overripe.core.inputs import SUPPORTED_PHOTO_EXTENSIONS, get_photos_from_directory  # noqa: F401  (re-exported)
 
 
 def find_best_start_frame(cap, start_f, end_f, max_scan=15):

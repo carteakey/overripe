@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 
-from nanoghibli.core import batch as batch_stylizer
-from nanoghibli.core.batch import (
+from overripe.core import batch as batch_stylizer
+from overripe.core.batch import (
     BatchJobFailed,
     REGISTRY_FILENAME,
     compute_batch_key,
@@ -19,7 +19,7 @@ from nanoghibli.core.batch import (
     save_registry,
     _frame_to_request,
 )
-from nanoghibli.core.models import QuotaExceededError
+from overripe.core.models import QuotaExceededError
 
 
 def _fake_job(state: str, file_name: str = "files/result-123", name: str = "batches/abc"):

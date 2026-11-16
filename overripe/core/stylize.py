@@ -13,10 +13,10 @@ from PIL import Image
 from tqdm import tqdm
 from typing import List, Optional
 
-from nanoghibli.core.models import FrameInfo, UsageMetrics, QuotaExceededError
-from nanoghibli.core.catalog import model_cache_slug, model_provider
-from nanoghibli.core.client import get_genai_client
-from nanoghibli.core import styles
+from overripe.core.models import FrameInfo, UsageMetrics, QuotaExceededError
+from overripe.core.catalog import model_cache_slug, model_provider
+from overripe.core.client import get_genai_client
+from overripe.core import styles
 
 try:
     from pillow_heif import register_heif_opener
@@ -24,7 +24,7 @@ try:
 except ImportError:
     register_heif_opener = None
 
-# The default style's image prompt, for callers that pass none (see nanoghibli/core/styles.py for the presets).
+# The default style's image prompt, for callers that pass none (see overripe/core/styles.py for the presets).
 DEFAULT_PROMPT = styles.PRESETS[styles.DEFAULT].image
 
 def get_file_hash(file_path: str) -> str:

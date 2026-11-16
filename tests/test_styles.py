@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from nanoghibli.core import styles
+from overripe.core import styles
 
 
 class TestStyles(unittest.TestCase):

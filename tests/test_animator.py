@@ -8,7 +8,7 @@ from PIL import Image
 
 # Add src to path
 
-from nanoghibli.video.assemble import create_video_from_frames
+from overripe.video.assemble import create_video_from_frames
 
 class TestAnimator(unittest.TestCase):
     def setUp(self):

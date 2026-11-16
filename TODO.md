@@ -1,7 +1,7 @@
 # TODO
 
 This file is for speculative ideas and research questions. Committed work is
-tracked in the [NanoGhibli Linear project](https://linear.app/carteakey/project/nanoghibli-7904a51da414).
+tracked in the [Linear project](https://linear.app/carteakey/project/nanoghibli-7904a51da414).
 
 ## High Priority
 - [x] Implement VEO model integration for smoother animation transitions between stylized frames.

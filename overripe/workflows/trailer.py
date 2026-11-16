@@ -1,14 +1,14 @@
-"""nanoghibli trailer: restyle a video into a trailer.
+"""overripe trailer: restyle a video into a trailer.
 
-    nanoghibli trailer film.mp4 [--use_director] [--use_veo] [--style ...] [--batch] [--session_id NAME]
+    overripe trailer film.mp4 [--use_director] [--use_veo] [--style ...] [--batch] [--session_id NAME]
 
   0. director (optional): Gemini watches a low-res proxy and writes an edit script (what matters, how densely to sample)
   1. frames: extracted per scene, by the script or by scene detection and motion
-  2. restyle: the shared engine (nanoghibli.core.run), the same one `nanoghibli images` uses
+  2. restyle: the shared engine (overripe.core.run), the same one `overripe images` uses
   3. assemble: the restyled frames as a video with the source audio, or (--use_veo) a Veo clip per scene, each
      conformed to its scene's exact length, concatenated
 Every phase writes its progress to data/output/<session_id>/; rerun with the same --session_id to resume.
-Needs the video extra: pip install "nanoghibli[video]".
+Needs the video extra: pip install "overripe[video]".
 """
 import argparse
 import glob
@@ -19,17 +19,17 @@ import shutil
 import subprocess
 import uuid
 
-from nanoghibli.core.config import load_config, pick  # noqa: F401  (load_config kept importable from here)
-from nanoghibli.core.run import stylize_scenes
-from nanoghibli.video.assemble import create_video_from_frames
-from nanoghibli.video.director import get_video_script
-from nanoghibli.video.extract import extract_frames_from_script, extract_scenes_from_video
-from nanoghibli.video.veo import generate_scene_video
-from nanoghibli.workflows.common import CACHE_BASE, OUTPUT_BASE, add_common_args, get_slug, run_guarded, setup
+from overripe.core.config import load_config, pick  # noqa: F401  (load_config kept importable from here)
+from overripe.core.run import stylize_scenes
+from overripe.video.assemble import create_video_from_frames
+from overripe.video.director import get_video_script
+from overripe.video.extract import extract_frames_from_script, extract_scenes_from_video
+from overripe.video.veo import generate_scene_video
+from overripe.workflows.common import CACHE_BASE, OUTPUT_BASE, add_common_args, get_slug, run_guarded, setup
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="nanoghibli trailer", description="Restyle a video into a trailer.")
+    p = argparse.ArgumentParser(prog="overripe trailer", description="Restyle a video into a trailer.")
     p.add_argument("inputs", nargs="+", help="Video file(s).")
     p.add_argument("--fps", type=float, help="Target FPS for the output video.")
     p.add_argument("--threshold", type=float, help="Motion threshold for video frame extraction.")

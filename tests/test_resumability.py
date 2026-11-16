@@ -14,8 +14,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 
-from nanoghibli.core import batch as batch_stylizer
-from nanoghibli.core.models import QuotaExceededError
+from overripe.core import batch as batch_stylizer
+from overripe.core.models import QuotaExceededError
 
 
 class TestScenesJsonHotWrite(unittest.TestCase):

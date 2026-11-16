@@ -7,12 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.0.0] - 2026-11-16
 ### Changed
-- **Library and workflows.** `src/` is now the `nanoghibli` package: `nanoghibli.core` (the library), `nanoghibli.video`
-  (video-only parts, behind the `[video]` extra) and `nanoghibli.workflows`, one `nanoghibli <workflow>` command each
+- **Renamed to overripe** (was nanoghibli): the repository, the package, the `overripe` command. A banana gone
+  soft and painterly, a nod to Nano Banana; the Ghibli look is now one style among several.
+- **Library and workflows.** `src/` is now the `overripe` package: `overripe.core` (the library), `overripe.video`
+  (video-only parts, behind the `[video]` extra) and `overripe.workflows`, one `overripe <workflow>` command each
   (`images`, `batch submit`, `batch pull`, `grid`, `trailer`, `stills`, `sequence`, `audit`). Installable with
   `pip install -e .`; the image workflows no longer need OpenCV.
-- `python src/main.py --mode photo` is now `nanoghibli images`; `--mode video` is now `nanoghibli trailer`.
-- The restyling phase is one function, `nanoghibli.core.run.stylize_scenes()`, that both workflows call.
+- `python src/main.py --mode photo` is now `overripe images`; `--mode video` is now `overripe trailer`.
+- The restyling phase is one function, `overripe.core.run.stylize_scenes()`, that both workflows call.
 - **Styles.** The default style is a neutral `painterly`; `watercolor` and `ghibli-homage` (the original prompt, word for
   word) are presets, and `--style-text` / `--style-file` take your own. The stylized-image and Veo-segment caches are
   kept per style, so one style's cached image is never returned for another.

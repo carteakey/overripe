@@ -18,15 +18,15 @@ from dotenv import load_dotenv
 from google import genai
 from google.api_core import exceptions
 from google.genai import types
-from nanoghibli.core.client import get_genai_client
+from overripe.core.client import get_genai_client
 from PIL import Image
 
-from nanoghibli.core.catalog import (
+from overripe.core.catalog import (
     model_cache_slug,
     model_label,
     normalize_image_grid_models,
 )
-from nanoghibli.core.models import IMAGE_OUTPUT_PRICE, TOKEN_RATES, UsageMetrics
+from overripe.core.models import IMAGE_OUTPUT_PRICE, TOKEN_RATES, UsageMetrics
 
 
 DEFAULT_PROMPT_LIBRARY = "prompts/image_grid.yaml"
@@ -356,12 +356,12 @@ def write_html_report(base_dir: str, rows: List[Dict[str, Any]]) -> None:
     for row in rows:
         by_prompt.setdefault(row["prompt_id"], []).append(row)
     html = [
-        "<!doctype html><meta charset='utf-8'><title>NanoGhibli Image Grid</title>",
+        "<!doctype html><meta charset='utf-8'><title>overripe Image Grid</title>",
         "<style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;margin:24px;background:#f7f5ef;color:#222}"
         "h1{font-size:24px}h2{margin-top:32px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}"
         ".card{background:white;border:1px solid #ddd;border-radius:8px;padding:10px}.card img{width:100%;aspect-ratio:1/1;object-fit:cover;background:#eee}"
         ".meta{font-size:12px;line-height:1.4}.score{font-weight:600}</style>",
-        "<h1>NanoGhibli Image Model Comparison</h1>",
+        "<h1>overripe Image Model Comparison</h1>",
     ]
     for prompt_id, prompt_rows in by_prompt.items():
         html.append(f"<h2>{prompt_id}</h2><div class='grid'>")
@@ -471,7 +471,7 @@ def run_grid(args: argparse.Namespace) -> None:
 
 
 def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(prog="nanoghibli grid", description="Run an image model comparison grid.")
+    parser = argparse.ArgumentParser(prog="overripe grid", description="Run an image model comparison grid.")
     parser.add_argument("--prompts", default=DEFAULT_PROMPT_LIBRARY, help="YAML prompt library.")
     parser.add_argument("--models", default=None, help="Comma-separated models. Defaults to Nano Banana Pro, Nano Banana 2, Imagen 4 Fast/Standard/Ultra.")
     parser.add_argument("--output_root", default=DEFAULT_OUTPUT_ROOT)

@@ -1,6 +1,6 @@
-"""nanoghibli images: restyle every image in one or more folders.
+"""overripe images: restyle every image in one or more folders.
 
-    nanoghibli images photos/ [more/ ...] [--style watercolor | --style-text "..."] [--batch] [--session_id NAME]
+    overripe images photos/ [more/ ...] [--style watercolor | --style-text "..."] [--batch] [--session_id NAME]
 
 Each folder gets a session in data/output/<session_id>/ with stylized_frames/ and scenes.json (the descriptions and
 which frames are done). Rerun with the same --session_id to resume after a quota stop; frames already made, in this
@@ -15,13 +15,13 @@ import logging
 import os
 import uuid
 
-from nanoghibli.core.inputs import get_photos_from_directory
-from nanoghibli.core.run import stylize_scenes
-from nanoghibli.workflows.common import OUTPUT_BASE, add_common_args, get_slug, run_guarded, setup
+from overripe.core.inputs import get_photos_from_directory
+from overripe.core.run import stylize_scenes
+from overripe.workflows.common import OUTPUT_BASE, add_common_args, get_slug, run_guarded, setup
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="nanoghibli images", description="Restyle every image in one or more folders.")
+    p = argparse.ArgumentParser(prog="overripe images", description="Restyle every image in one or more folders.")
     p.add_argument("inputs", nargs="+", help="Folder(s) of images (jpg, png, webp, heic, ...).")
     add_common_args(p)
     return p

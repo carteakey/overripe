@@ -23,8 +23,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from google import genai
 from google.genai import types
 
-from nanoghibli.core.models import FrameInfo, QuotaExceededError
-from nanoghibli.core.catalog import model_cache_slug
+from overripe.core.models import FrameInfo, QuotaExceededError
+from overripe.core.catalog import model_cache_slug
 
 REGISTRY_FILENAME = "batch_jobs.json"
 
@@ -146,7 +146,7 @@ def submit_stylize_batch(
     uploaded = client.files.upload(
         file=jsonl_path,
         config=types.UploadFileConfig(
-            display_name=display_name or f"nanoghibli-batch-{int(time.time())}",
+            display_name=display_name or f"overripe-batch-{int(time.time())}",
             mime_type="jsonl",
         ),
     )
@@ -155,7 +155,7 @@ def submit_stylize_batch(
     job = client.batches.create(
         model=model_id,
         src=uploaded.name,
-        config={"display_name": display_name or f"nanoghibli-batch-{int(time.time())}"},
+        config={"display_name": display_name or f"overripe-batch-{int(time.time())}"},
     )
     logging.info(f"Batch: created job {job.name} (model={model_id})")
     return job.name
@@ -285,7 +285,7 @@ def process_batch_results(
     at `cache_dir/{frame_hash}_{model_slug}.png` (same naming as the sync
     stylizer so reruns can hit the cache).
     """
-    from nanoghibli.core.stylize import get_file_hash  # reuse to keep cache keys aligned
+    from overripe.core.stylize import get_file_hash  # reuse to keep cache keys aligned
 
     os.makedirs(output_dir, exist_ok=True)
     os.makedirs(cache_dir, exist_ok=True)

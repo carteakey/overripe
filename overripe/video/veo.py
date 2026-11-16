@@ -6,10 +6,10 @@ from google.genai import types, errors
 from google.api_core import exceptions
 from typing import List, Optional
 
-from nanoghibli.core.models import FrameInfo, UsageMetrics, QuotaExceededError
-from nanoghibli.core.client import get_genai_client
+from overripe.core.models import FrameInfo, UsageMetrics, QuotaExceededError
+from overripe.core.client import get_genai_client
 
-from nanoghibli.core import styles
+from overripe.core import styles
 
 DEFAULT_VIDEO_PROMPT = styles.PRESETS[styles.DEFAULT].video
 

@@ -3,7 +3,7 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "nanoghibli"
+name = "overripe"
 version = "3.0.0"
 description = "Restyle folders of images with Gemini image models, in batch, cached and cost-tracked; optional video workflows on top."
 readme = "README.md"
@@ -21,17 +21,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# nanoghibli trailer / stills / sequence: frame extraction, scene detection, video assembly
+# overripe trailer / stills / sequence: frame extraction, scene detection, video assembly
 video = ["opencv-python", "scenedetect", "imageio"]
 # OpenAI image models in a stylizer rotation
 openai = ["openai"]
 dev = ["pytest"]
 
 [project.scripts]
-nanoghibli = "nanoghibli.cli:main"
+overripe = "overripe.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["nanoghibli*"]
+include = ["overripe*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

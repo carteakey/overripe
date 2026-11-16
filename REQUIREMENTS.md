@@ -1,4 +1,7 @@
-# NanoGhibli Requirements
+# Original requirements
+
+What the project set out to do when it was NanoGhibli, a Ghibli-style trailer pipeline. Kept for history; overripe
+is now a general image restyler (see the README).
 
 ## 1. Frame Extraction & Input
 - **Videos**: Capture scale stills of every moving frame (whenever the frame changes).

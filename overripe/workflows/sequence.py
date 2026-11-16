@@ -462,7 +462,7 @@ def build_sequence_trailer(
 
 
 def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(prog="nanoghibli sequence", description="Build a trailer from a numbered stylized frame sequence.")
+    parser = argparse.ArgumentParser(prog="overripe sequence", description="Build a trailer from a numbered stylized frame sequence.")
     parser.add_argument("--preset", choices=PRESETS, default="manual", help="Reusable assembly defaults. clean_still_trailer preserves black source frames, crops/fits source fallbacks, and uses cover fit.")
     parser.add_argument("--image_dir", required=True)
     parser.add_argument("--audio_source", required=True)

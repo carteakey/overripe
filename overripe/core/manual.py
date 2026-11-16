@@ -12,9 +12,9 @@ import os
 import shutil
 from typing import Dict, List
 
-from nanoghibli.core.catalog import model_cache_slug
-from nanoghibli.core.models import FrameInfo
-from nanoghibli.core.stylize import get_file_hash
+from overripe.core.catalog import model_cache_slug
+from overripe.core.models import FrameInfo
+from overripe.core.stylize import get_file_hash
 
 MANUAL_MODEL_ID = "manual-chatgpt-images"
 MANIFEST_FILENAME = "chatgpt_manual_queue.json"
@@ -59,7 +59,7 @@ def _write_readme(session_dir: str, items: List[Dict]) -> None:
         f.write(
             "Use this queue when API image buckets are constrained. For each item, "
             "open the source frame in ChatGPT Images, apply the prompt, and save "
-            "the result to the exact upload path. Rerun the same NanoGhibli "
+            "the result to the exact upload path. Rerun the same overripe "
             "session and completed uploads will be imported automatically.\n\n"
         )
         for item in sorted(items, key=lambda x: x["original_frame_index"]):

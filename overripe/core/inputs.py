@@ -4,7 +4,7 @@ import logging
 import os
 from typing import List, Tuple
 
-from nanoghibli.core.models import Scene
+from overripe.core.models import Scene
 
 SUPPORTED_PHOTO_EXTENSIONS = [
     "*.jpg", "*.jpeg", "*.png", "*.bmp", "*.webp", "*.tif", "*.tiff",

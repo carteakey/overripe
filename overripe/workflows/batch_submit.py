@@ -7,9 +7,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from nanoghibli.core import batch as batch_stylizer
-from nanoghibli.core.catalog import normalize_stylizer_model
-from nanoghibli.core import styles
+from overripe.core import batch as batch_stylizer
+from overripe.core.catalog import normalize_stylizer_model
+from overripe.core import styles
 
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
@@ -23,14 +23,14 @@ def image_paths(input_dir: str):
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="nanoghibli batch submit", description="Submit still frames to Gemini Batch image stylization.")
+    parser = argparse.ArgumentParser(prog="overripe batch submit", description="Submit still frames to Gemini Batch image stylization.")
     parser.add_argument("--input_dir", required=True)
     parser.add_argument("--session_dir", required=True)
     parser.add_argument("--model", default="nano-banana-2")
     parser.add_argument("--temperature", type=float, default=0.7)
     parser.add_argument("--top_p", type=float, default=0.95)
     parser.add_argument("--top_k", type=int, default=40)
-    parser.add_argument("--style", default=None, help="A style preset (see nanoghibli.core.styles); default painterly.")
+    parser.add_argument("--style", default=None, help="A style preset (see overripe.core.styles); default painterly.")
     parser.add_argument("--style-text", dest="style_text", default=None, help="Your own style, in words.")
     parser.add_argument("--style-file", dest="style_file", default=None, help="Your own style, from a text file.")
     parser.add_argument("--vertexai", "--use_vertex", "--enterprise", dest="vertexai", action="store_true", default=None)
@@ -58,7 +58,7 @@ def main(argv=None) -> int:
         for i, path in enumerate(frames)
     ]
 
-    from nanoghibli.core.client import get_genai_client
+    from overripe.core.client import get_genai_client
     client = get_genai_client(
         use_vertexai=args.vertexai,
         project=args.project,

@@ -1,4 +1,4 @@
-"""nanoghibli <workflow> [options]: one command for every workflow.
+"""overripe <workflow> [options]: one command for every workflow.
 
   images          restyle every image in one or more folders (the core; no OpenCV needed)
   batch submit    send a folder of images to the Gemini Batch API and return at once (half price)
@@ -9,20 +9,20 @@
   sequence        a trailer from a numbered sequence of restyled frames
   audit           audit trailer still-frame sets and build contact sheets
 
-`nanoghibli <workflow> --help` for its options.
+`overripe <workflow> --help` for its options.
 """
 import importlib
 import sys
 
 WORKFLOWS = {
-    "images": "nanoghibli.workflows.images",
-    "batch submit": "nanoghibli.workflows.batch_submit",
-    "batch pull": "nanoghibli.workflows.batch_pull",
-    "grid": "nanoghibli.workflows.grid",
-    "trailer": "nanoghibli.workflows.trailer",
-    "stills": "nanoghibli.workflows.stills",
-    "sequence": "nanoghibli.workflows.sequence",
-    "audit": "nanoghibli.workflows.audit",
+    "images": "overripe.workflows.images",
+    "batch submit": "overripe.workflows.batch_submit",
+    "batch pull": "overripe.workflows.batch_pull",
+    "grid": "overripe.workflows.grid",
+    "trailer": "overripe.workflows.trailer",
+    "stills": "overripe.workflows.stills",
+    "sequence": "overripe.workflows.sequence",
+    "audit": "overripe.workflows.audit",
 }
 
 
@@ -39,7 +39,7 @@ def main(argv=None):
     try:
         module = importlib.import_module(WORKFLOWS[name])
     except ImportError as e:  # e.g. the video workflows without OpenCV
-        sys.exit(f"{name} needs a package that is not installed ({e.name}): pip install 'nanoghibli[video]'")
+        sys.exit(f"{name} needs a package that is not installed ({e.name}): pip install 'overripe[video]'")
     result = module.main(rest)
     return result if isinstance(result, int) else 0
 

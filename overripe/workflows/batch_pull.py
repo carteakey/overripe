@@ -5,8 +5,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from nanoghibli.core.batch import poll_batch_job, process_batch_results
-from nanoghibli.core import styles
+from overripe.core.batch import poll_batch_job, process_batch_results
+from overripe.core import styles
 
 
 def _image_paths(input_dir: str):
@@ -19,7 +19,7 @@ def _image_paths(input_dir: str):
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        prog="nanoghibli batch pull",
+        prog="overripe batch pull",
         description="Poll and pull a known Gemini Batch image-stylization job."
     )
     parser.add_argument("--job_name", required=True)
@@ -29,7 +29,7 @@ def main(argv=None) -> int:
     parser.add_argument("--poll", action="store_true")
     parser.add_argument("--poll_interval", type=int, default=30)
     parser.add_argument("--max_wait_hours", type=float, default=24.0)
-    parser.add_argument("--style", default=None, help="A style preset (see nanoghibli.core.styles); default painterly.")
+    parser.add_argument("--style", default=None, help="A style preset (see overripe.core.styles); default painterly.")
     parser.add_argument("--style-text", dest="style_text", default=None, help="Your own style, in words.")
     parser.add_argument("--style-file", dest="style_file", default=None, help="Your own style, from a text file.")
     parser.add_argument("--vertexai", "--use_vertex", "--enterprise", dest="vertexai", action="store_true", default=None)
@@ -40,7 +40,7 @@ def main(argv=None) -> int:
     style = styles.resolve(args.style, args.style_text, args.style_file)
 
     load_dotenv(Path(".env"))
-    from nanoghibli.core.client import get_genai_client
+    from overripe.core.client import get_genai_client
     client = get_genai_client(
         use_vertexai=args.vertexai,
         project=args.project,

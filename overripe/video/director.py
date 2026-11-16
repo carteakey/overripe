@@ -6,7 +6,7 @@ import subprocess
 from google import genai
 from google.genai import types
 
-from nanoghibli.core.models import UsageMetrics
+from overripe.core.models import UsageMetrics
 
 def create_lowres_proxy(video_path: str, output_path: str):
     """

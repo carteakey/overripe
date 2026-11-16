@@ -4,8 +4,8 @@ import tempfile
 import unittest
 
 
-from nanoghibli.workflows.trailer import load_config
-from nanoghibli.core.catalog import (
+from overripe.workflows.trailer import load_config
+from overripe.core.catalog import (
     model_cache_slug,
     model_provider,
     normalize_image_grid_model,

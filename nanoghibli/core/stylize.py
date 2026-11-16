@@ -13,9 +13,10 @@ from PIL import Image
 from tqdm import tqdm
 from typing import List, Optional
 
-from models import FrameInfo, UsageMetrics, QuotaExceededError
-from model_catalog import model_cache_slug, model_provider
-from genai_client import get_genai_client
+from nanoghibli.core.models import FrameInfo, UsageMetrics, QuotaExceededError
+from nanoghibli.core.catalog import model_cache_slug, model_provider
+from nanoghibli.core.client import get_genai_client
+from nanoghibli.core import styles
 
 try:
     from pillow_heif import register_heif_opener
@@ -23,16 +24,8 @@ try:
 except ImportError:
     register_heif_opener = None
 
-GHIBLI_PROMPT = (
-    "Modify this image into a Studio Ghibli homage. "
-    "Keep the exact same structural composition, objects, and subjects, but render it in a beautiful, "
-    "hand-drawn anime style reminiscent of classic 90s animation. "
-    "Retain the original color palette, contrast, lighting direction, and framing. "
-    "Use distinct clean character/object outlines and restrained painted texture. "
-    "Do not add extra greenery, grass, trees, flowers, pastoral scenery, blue skies, or magical glow unless those elements are already visible in the source image. "
-    "This is strictly an homage to visualize how things would look in that style. "
-    "CRITICAL: You must follow the source image exactly. Do not hallucinate, invent, or add any new elements, objects, text, or details that are not explicitly present in the original image. Do not fill in any blanks."
-)
+# The default style's image prompt, for callers that pass none (see nanoghibli/core/styles.py for the presets).
+DEFAULT_PROMPT = styles.PRESETS[styles.DEFAULT].image
 
 def get_file_hash(file_path: str) -> str:
     """Returns MD5 hash of a file."""
@@ -104,7 +97,7 @@ def _generate_openai_image(input_path: str, prompt: str, model_id: str):
     b64 = response.data[0].b64_json
     return Image.open(io.BytesIO(base64.b64decode(b64)))
 
-def process_single_frame(client: genai.Client, frame_info: FrameInfo, output_dir: str, model_id: str = "gemini-3.1-flash-image-preview", cache_dir: str = "data/cache/stylized", max_retries: int = 5, temperature: float = 0.7, top_p: float = 0.95, top_k: int = 40, scene_description: str = "", metrics: UsageMetrics = None) -> Optional[FrameInfo]:
+def process_single_frame(client: genai.Client, frame_info: FrameInfo, output_dir: str, model_id: str = "gemini-3.1-flash-image-preview", cache_dir: str = "data/cache/stylized", max_retries: int = 5, temperature: float = 0.7, top_p: float = 0.95, top_k: int = 40, scene_description: str = "", metrics: UsageMetrics = None, style_prompt: str = DEFAULT_PROMPT) -> Optional[FrameInfo]:
     input_path = frame_info["path"]
     orig_index = frame_info.get("original_frame_index", 0)
     
@@ -132,7 +125,7 @@ def process_single_frame(client: genai.Client, frame_info: FrameInfo, output_dir
         
     # Build smart prompt
     context_prefix = f"The scene contains: {scene_description}. " if scene_description else ""
-    full_prompt = f"{context_prefix}{GHIBLI_PROMPT}"
+    full_prompt = f"{context_prefix}{style_prompt}"
 
     for attempt in range(max_retries):
         try:
@@ -232,6 +225,7 @@ def stylize_frames(
     scene_description: str = "",
     metrics: UsageMetrics = None,
     client: Optional[genai.Client] = None,
+    style_prompt: str = DEFAULT_PROMPT,
 ) -> List[FrameInfo]:
     """
     Takes a list of frame dicts and stylizes each concurrently using the Gemini API.
@@ -254,7 +248,7 @@ def stylize_frames(
         futures = {
             executor.submit(
                 process_single_frame, client, f, output_dir, model_id, cache_dir,
-                5, temperature, top_p, top_k, scene_description, metrics,
+                5, temperature, top_p, top_k, scene_description, metrics, style_prompt,
             ): f for f in frames
         }
         try:

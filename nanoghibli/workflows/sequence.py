@@ -461,8 +461,8 @@ def build_sequence_trailer(
     return manifest
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Build a trailer from a numbered stylized frame sequence.")
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(prog="nanoghibli sequence", description="Build a trailer from a numbered stylized frame sequence.")
     parser.add_argument("--preset", choices=PRESETS, default="manual", help="Reusable assembly defaults. clean_still_trailer preserves black source frames, crops/fits source fallbacks, and uses cover fit.")
     parser.add_argument("--image_dir", required=True)
     parser.add_argument("--audio_source", required=True)
@@ -491,7 +491,7 @@ def main() -> None:
     parser.add_argument("--crop_source_bars", action="store_true", help="Crop embedded black bars from source fallback frames before fitting.")
     parser.add_argument("--source_fit_mode", choices=FIT_MODES, default="contain", help="How source fallback frames are fit.")
     parser.add_argument("--overlay_letterbox_pixels", type=int, default=None, help="Overlay fixed black bars in pixels after fitting every frame, e.g. 129.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     preset_values = _apply_sequence_preset(
         args.preset,
         source_ranges=args.source_ranges,

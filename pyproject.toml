@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nanoghibli"
+version = "3.0.0"
+description = "Restyle folders of images with Gemini image models, in batch, cached and cost-tracked; optional video workflows on top."
+readme = "README.md"
+requires-python = ">=3.11"
+# The library and the images workflow. requirements.lock pins the whole graph (all extras) for CI.
+dependencies = [
+    "google-genai",
+    "google-api-core",
+    "google-auth",
+    "Pillow",
+    "pillow-heif",
+    "python-dotenv",
+    "PyYAML",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+# nanoghibli trailer / stills / sequence: frame extraction, scene detection, video assembly
+video = ["opencv-python", "scenedetect", "imageio"]
+# OpenAI image models in a stylizer rotation
+openai = ["openai"]
+dev = ["pytest"]
+
+[project.scripts]
+nanoghibli = "nanoghibli.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["nanoghibli*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -23,8 +23,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from google import genai
 from google.genai import types
 
-from models import FrameInfo, QuotaExceededError
-from model_catalog import model_cache_slug
+from nanoghibli.core.models import FrameInfo, QuotaExceededError
+from nanoghibli.core.catalog import model_cache_slug
 
 REGISTRY_FILENAME = "batch_jobs.json"
 
@@ -285,7 +285,7 @@ def process_batch_results(
     at `cache_dir/{frame_hash}_{model_slug}.png` (same naming as the sync
     stylizer so reruns can hit the cache).
     """
-    from stylizer import get_file_hash  # reuse to keep cache keys aligned
+    from nanoghibli.core.stylize import get_file_hash  # reuse to keep cache keys aligned
 
     os.makedirs(output_dir, exist_ok=True)
     os.makedirs(cache_dir, exist_ok=True)

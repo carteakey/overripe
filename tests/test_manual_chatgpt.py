@@ -4,9 +4,8 @@ import sys
 import tempfile
 import unittest
 
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
-from manual_chatgpt import MANIFEST_FILENAME, manual_upload_path, queue_manual_frames
+from nanoghibli.core.manual import MANIFEST_FILENAME, manual_upload_path, queue_manual_frames
 
 
 class TestManualChatGPTFallback(unittest.TestCase):

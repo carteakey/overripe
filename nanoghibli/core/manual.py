@@ -12,9 +12,9 @@ import os
 import shutil
 from typing import Dict, List
 
-from model_catalog import model_cache_slug
-from models import FrameInfo
-from stylizer import get_file_hash
+from nanoghibli.core.catalog import model_cache_slug
+from nanoghibli.core.models import FrameInfo
+from nanoghibli.core.stylize import get_file_hash
 
 MANUAL_MODEL_ID = "manual-chatgpt-images"
 MANIFEST_FILENAME = "chatgpt_manual_queue.json"

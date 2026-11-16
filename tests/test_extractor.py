@@ -6,9 +6,8 @@ import cv2
 import sys
 
 # Add src to path
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
-from extractor import extract_scenes_from_video, get_photos_from_directory
+from nanoghibli.video.extract import extract_scenes_from_video, get_photos_from_directory
 
 class TestExtractor(unittest.TestCase):
     def setUp(self):
@@ -23,7 +22,7 @@ class TestExtractor(unittest.TestCase):
             shutil.rmtree(self.output_dir)
 
     @patch("cv2.VideoCapture")
-    @patch("extractor.detect")
+    @patch("nanoghibli.video.extract.detect")
     @patch("cv2.imwrite")
     def test_extract_scenes(self, mock_imwrite, mock_detect, mock_video_capture):
         # Mock VideoCapture
@@ -60,7 +59,7 @@ class TestExtractor(unittest.TestCase):
         mock_imwrite.assert_called()
 
     @patch("cv2.VideoCapture")
-    @patch("extractor.detect")
+    @patch("nanoghibli.video.extract.detect")
     @patch("cv2.imwrite")
     @patch("cv2.resize")
     def test_resize_on_extraction(self, mock_resize, mock_imwrite, mock_detect, mock_video_capture):

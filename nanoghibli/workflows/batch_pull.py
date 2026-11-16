@@ -4,10 +4,9 @@ import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
-from google import genai
 
-from batch_stylizer import poll_batch_job, process_batch_results
-from stylizer import GHIBLI_PROMPT
+from nanoghibli.core.batch import poll_batch_job, process_batch_results
+from nanoghibli.core import styles
 
 
 def _image_paths(input_dir: str):
@@ -18,8 +17,9 @@ def _image_paths(input_dir: str):
     ]
 
 
-def main() -> int:
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
+        prog="nanoghibli batch pull",
         description="Poll and pull a known Gemini Batch image-stylization job."
     )
     parser.add_argument("--job_name", required=True)
@@ -29,14 +29,18 @@ def main() -> int:
     parser.add_argument("--poll", action="store_true")
     parser.add_argument("--poll_interval", type=int, default=30)
     parser.add_argument("--max_wait_hours", type=float, default=24.0)
+    parser.add_argument("--style", default=None, help="A style preset (see nanoghibli.core.styles); default painterly.")
+    parser.add_argument("--style-text", dest="style_text", default=None, help="Your own style, in words.")
+    parser.add_argument("--style-file", dest="style_file", default=None, help="Your own style, from a text file.")
     parser.add_argument("--vertexai", "--use_vertex", "--enterprise", dest="vertexai", action="store_true", default=None)
     parser.add_argument("--project", default=None)
     parser.add_argument("--location", default=None)
     parser.add_argument("--credentials", default=None)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    style = styles.resolve(args.style, args.style_text, args.style_file)
 
     load_dotenv(Path(".env"))
-    from genai_client import get_genai_client
+    from nanoghibli.core.client import get_genai_client
     client = get_genai_client(
         use_vertexai=args.vertexai,
         project=args.project,
@@ -51,7 +55,7 @@ def main() -> int:
 
     session_dir = Path(args.session_dir)
     output_dir = session_dir / "stylized_frames"
-    cache_dir = Path("data/cache/stylized")
+    cache_dir = Path("data/cache/stylized") / style.slug
     os.makedirs(output_dir, exist_ok=True)
     os.makedirs(cache_dir, exist_ok=True)
 
@@ -60,7 +64,7 @@ def main() -> int:
             "key": f"frame_{i:06d}",
             "frame_path": str(path),
             "original_frame_index": i,
-            "prompt": GHIBLI_PROMPT,
+            "prompt": style.image,
             "scene_description": "",
         }
         for i, path in enumerate(frames)

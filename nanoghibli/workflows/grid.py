@@ -18,15 +18,15 @@ from dotenv import load_dotenv
 from google import genai
 from google.api_core import exceptions
 from google.genai import types
-from genai_client import get_genai_client
+from nanoghibli.core.client import get_genai_client
 from PIL import Image
 
-from model_catalog import (
+from nanoghibli.core.catalog import (
     model_cache_slug,
     model_label,
     normalize_image_grid_models,
 )
-from models import IMAGE_OUTPUT_PRICE, TOKEN_RATES, UsageMetrics
+from nanoghibli.core.models import IMAGE_OUTPUT_PRICE, TOKEN_RATES, UsageMetrics
 
 
 DEFAULT_PROMPT_LIBRARY = "prompts/image_grid.yaml"
@@ -470,8 +470,8 @@ def run_grid(args: argparse.Namespace) -> None:
     print(f"Manual upload instructions: {os.path.join(base_dir, 'manual_uploads', 'README.md')}")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Run an image model comparison grid.")
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(prog="nanoghibli grid", description="Run an image model comparison grid.")
     parser.add_argument("--prompts", default=DEFAULT_PROMPT_LIBRARY, help="YAML prompt library.")
     parser.add_argument("--models", default=None, help="Comma-separated models. Defaults to Nano Banana Pro, Nano Banana 2, Imagen 4 Fast/Standard/Ultra.")
     parser.add_argument("--output_root", default=DEFAULT_OUTPUT_ROOT)
@@ -489,7 +489,7 @@ def main() -> None:
     parser.add_argument("--credentials", default=None, help="Path to Google Cloud Service Account JSON credentials.")
     parser.add_argument("--max_retries", type=int, default=3)
     parser.add_argument("--verbose", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     setup_logging(args.verbose)
     try:
         run_grid(args)

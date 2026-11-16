@@ -6,10 +6,9 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
-import batch_stylizer
-from batch_stylizer import (
+from nanoghibli.core import batch as batch_stylizer
+from nanoghibli.core.batch import (
     BatchJobFailed,
     REGISTRY_FILENAME,
     compute_batch_key,
@@ -20,7 +19,7 @@ from batch_stylizer import (
     save_registry,
     _frame_to_request,
 )
-from models import QuotaExceededError
+from nanoghibli.core.models import QuotaExceededError
 
 
 def _fake_job(state: str, file_name: str = "files/result-123", name: str = "batches/abc"):

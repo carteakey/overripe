@@ -6,9 +6,8 @@ from pathlib import Path
 
 from PIL import Image
 
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
-from sequence_trailer import (  # noqa: E402
+from nanoghibli.workflows.sequence import (  # noqa: E402
     _apply_sequence_preset,
     _crop_black_borders,
     _write_normalized_frame,

@@ -2,8 +2,8 @@ import logging
 import threading
 from typing import TypedDict, List, Dict, Tuple, Optional
 
-# Pricing reference: api-pricing.md (Google Gemini API, paid tier, standard pricing,
-# prompts <= 200k tokens). Update alongside that doc.
+# Pricing reference: https://ai.google.dev/gemini-api/docs/pricing (Google Gemini API, paid tier, standard pricing,
+# prompts <= 200k tokens). Update when that page changes.
 
 # (input_per_1M, output_per_1M). Output price already includes thinking tokens
 # per Google's pricing page.

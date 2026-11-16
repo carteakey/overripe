@@ -4,13 +4,10 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
-from genai_client import resolve_genai_config, get_genai_client
-import stylizer
-import veo_animator
-
-
+from nanoghibli.core.client import resolve_genai_config, get_genai_client
+from nanoghibli.core import stylize as stylizer
+from nanoghibli.video import veo as veo_animator
 class TestGenaiClientConfig(unittest.TestCase):
     def setUp(self):
         self.env_backup = dict(os.environ)

@@ -6,17 +6,14 @@ from google.genai import types, errors
 from google.api_core import exceptions
 from typing import List, Optional
 
-from models import FrameInfo, UsageMetrics, QuotaExceededError
-from genai_client import get_genai_client
+from nanoghibli.core.models import FrameInfo, UsageMetrics, QuotaExceededError
+from nanoghibli.core.client import get_genai_client
 
-GHIBLI_VIDEO_PROMPT = (
-    "A cinematic, haunting video in a Studio Ghibli homage style. "
-    "Lush, vibrant watercolor backgrounds, distinct clean character/object outlines, and soft, magical lighting. "
-    "The camera slowly pans across the scene, retaining the exact structural composition of the frames. "
-    "Gentle, ambient movement. Hand-drawn anime style reminiscent of classic 90s animation."
-)
+from nanoghibli.core import styles
 
-def generate_scene_video(stylized_frames: List[FrameInfo], output_path: str, duration_seconds: str = "4", scene_description: str = "", metrics: UsageMetrics = None, client: Optional[genai.Client] = None):
+DEFAULT_VIDEO_PROMPT = styles.PRESETS[styles.DEFAULT].video
+
+def generate_scene_video(stylized_frames: List[FrameInfo], output_path: str, duration_seconds: str = "4", scene_description: str = "", metrics: UsageMetrics = None, client: Optional[genai.Client] = None, video_prompt: str = DEFAULT_VIDEO_PROMPT):
     """
     Uses Veo 3.1 to generate a video for a specific scene.
     Uses all available stylized frames as mental context via the prompt to ensure consistency.
@@ -42,7 +39,7 @@ def generate_scene_video(stylized_frames: List[FrameInfo], output_path: str, dur
         flow_desc = ""
 
     context_prefix = f"Video of: {scene_description}.{flow_desc} " if scene_description else ""
-    full_video_prompt = f"{context_prefix}{GHIBLI_VIDEO_PROMPT}"
+    full_video_prompt = f"{context_prefix}{video_prompt}"
 
     model_id = "veo-3.1-fast-generate-preview"
     veo_seconds = int(float(duration_seconds))

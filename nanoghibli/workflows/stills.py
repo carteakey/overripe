@@ -165,8 +165,8 @@ def build_stills_trailer(
     return manifest
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Build a stills-only trailer from stylized images and source audio.")
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(prog="nanoghibli stills", description="Build a stills-only trailer from stylized images and source audio.")
     parser.add_argument("--image_dir", required=True)
     parser.add_argument("--audio_source", required=True)
     parser.add_argument("--output", required=True)
@@ -174,7 +174,7 @@ def main() -> None:
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--crossfade", type=float, default=0.0, help="Seconds of xfade/acrossfade between adjacent still anchors.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     manifest = build_stills_trailer(
         args.image_dir,
         args.audio_source,

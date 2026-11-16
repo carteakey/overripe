@@ -5,7 +5,7 @@ from tqdm import tqdm
 from typing import List
 from PIL import Image
 
-from models import FrameInfo
+from nanoghibli.core.models import FrameInfo
 
 def create_video_from_frames(frames: List[FrameInfo], output_path: str, fps: float = 30.0):
     """

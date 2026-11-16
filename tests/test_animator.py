@@ -7,9 +7,8 @@ import sys
 from PIL import Image
 
 # Add src to path
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
-from animator import create_video_from_frames
+from nanoghibli.video.assemble import create_video_from_frames
 
 class TestAnimator(unittest.TestCase):
     def setUp(self):

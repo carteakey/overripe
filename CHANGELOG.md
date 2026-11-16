@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-11-16
+### Changed
+- **Library and workflows.** `src/` is now the `nanoghibli` package: `nanoghibli.core` (the library), `nanoghibli.video`
+  (video-only parts, behind the `[video]` extra) and `nanoghibli.workflows`, one `nanoghibli <workflow>` command each
+  (`images`, `batch submit`, `batch pull`, `grid`, `trailer`, `stills`, `sequence`, `audit`). Installable with
+  `pip install -e .`; the image workflows no longer need OpenCV.
+- `python src/main.py --mode photo` is now `nanoghibli images`; `--mode video` is now `nanoghibli trailer`.
+- The restyling phase is one function, `nanoghibli.core.run.stylize_scenes()`, that both workflows call.
+- **Styles.** The default style is a neutral `painterly`; `watercolor` and `ghibli-homage` (the original prompt, word for
+  word) are presets, and `--style-text` / `--style-file` take your own. The stylized-image and Veo-segment caches are
+  kept per style, so one style's cached image is never returned for another.
+- Merged the account-free CI (CAR-202): pinned `requirements.lock`, a GitHub Actions job, a network guard for tests.
+
+### Fixed
+- `batch submit` read `--top_k` without defining it.
+
+### Removed
+- Copies of Google's API docs and pricing page, a copied news article, and a run log, from the repository and its history.
+
 ## [2.2.0] - 2026-03-23
 ### Added
 - **Dual-Tier Stylization:** Support for both `flash` (Nano Banana 2) and `pro` (Nano Banana Pro) models via the `--stylizer_model` flag.

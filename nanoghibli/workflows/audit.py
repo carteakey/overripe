@@ -140,8 +140,8 @@ def draw_contact_sheet(
     sheet.save(output_path, quality=92)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Audit trailer still-frame sets and build contact sheets.")
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="nanoghibli audit", description="Audit trailer still-frame sets and build contact sheets.")
     parser.add_argument("--source_dir", required=True)
     parser.add_argument("--stylized_dir", required=True)
     parser.add_argument("--output_dir", required=True)
@@ -151,7 +151,7 @@ def main() -> int:
     parser.add_argument("--black_mean_threshold", type=float, default=8.0)
     parser.add_argument("--black_max_threshold", type=int, default=45)
     parser.add_argument("--dark_mean_threshold", type=float, default=28.0)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     source = collect_indexed_images(args.source_dir)
     stylized = collect_indexed_images(args.stylized_dir)

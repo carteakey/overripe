@@ -7,12 +7,9 @@ from typing import Tuple, List
 from scenedetect import detect, ContentDetector
 from tqdm import tqdm
 
-from models import Scene, FrameInfo
+from nanoghibli.core.models import Scene, FrameInfo
+from nanoghibli.core.inputs import SUPPORTED_PHOTO_EXTENSIONS, get_photos_from_directory  # noqa: F401  (re-exported)
 
-SUPPORTED_PHOTO_EXTENSIONS = [
-    "*.jpg", "*.jpeg", "*.png", "*.bmp", "*.webp", "*.tif", "*.tiff",
-    "*.heic", "*.heif",
-]
 
 def find_best_start_frame(cap, start_f, end_f, max_scan=15):
     """
@@ -251,26 +248,3 @@ def extract_frames_from_script(video_path: str, output_dir: str, script: list) -
 
     return scenes, fps
 
-def get_photos_from_directory(input_dir: str) -> Tuple[List[Scene], float]:
-    """
-    Retrieve a list of image paths from a directory.
-    Treats all photos as a single scene for simplicity, or one scene per photo.
-    Let's do one scene per photo.
-    """
-    photos = []
-    for ext in SUPPORTED_PHOTO_EXTENSIONS:
-        photos.extend(glob.glob(os.path.join(input_dir, ext)))
-        photos.extend(glob.glob(os.path.join(input_dir, ext.upper())))
-    
-    photos.sort()
-    logging.info(f"Found {len(photos)} photos in {input_dir}.")
-    
-    scenes: List[Scene] = []
-    for i, p in enumerate(photos):
-        scenes.append({
-            "scene_index": i,
-            "start_frame": i,
-            "end_frame": i + 1,
-            "frames": [{"path": p, "original_frame_index": i}]
-        })
-    return scenes, 1.0 # 1 fps dummy

@@ -3,9 +3,8 @@ import sys
 import threading
 import unittest
 
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
-from models import UsageMetrics
+from nanoghibli.core.models import UsageMetrics
 
 
 class _Meta:

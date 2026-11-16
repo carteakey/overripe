@@ -1,0 +1,340 @@
+"""nanoghibli trailer: restyle a video into a trailer.
+
+    nanoghibli trailer film.mp4 [--use_director] [--use_veo] [--style ...] [--batch] [--session_id NAME]
+
+  0. director (optional): Gemini watches a low-res proxy and writes an edit script (what matters, how densely to sample)
+  1. frames: extracted per scene, by the script or by scene detection and motion
+  2. restyle: the shared engine (nanoghibli.core.run), the same one `nanoghibli images` uses
+  3. assemble: the restyled frames as a video with the source audio, or (--use_veo) a Veo clip per scene, each
+     conformed to its scene's exact length, concatenated
+Every phase writes its progress to data/output/<session_id>/; rerun with the same --session_id to resume.
+Needs the video extra: pip install "nanoghibli[video]".
+"""
+import argparse
+import glob
+import json
+import logging
+import os
+import shutil
+import subprocess
+import uuid
+
+from nanoghibli.core.config import load_config, pick  # noqa: F401  (load_config kept importable from here)
+from nanoghibli.core.run import stylize_scenes
+from nanoghibli.video.assemble import create_video_from_frames
+from nanoghibli.video.director import get_video_script
+from nanoghibli.video.extract import extract_frames_from_script, extract_scenes_from_video
+from nanoghibli.video.veo import generate_scene_video
+from nanoghibli.workflows.common import CACHE_BASE, OUTPUT_BASE, add_common_args, get_slug, run_guarded, setup
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="nanoghibli trailer", description="Restyle a video into a trailer.")
+    p.add_argument("inputs", nargs="+", help="Video file(s).")
+    p.add_argument("--fps", type=float, help="Target FPS for the output video.")
+    p.add_argument("--threshold", type=float, help="Motion threshold for video frame extraction.")
+    p.add_argument("--scene_threshold", type=float, help="Scene change threshold.")
+    p.add_argument("--max_duration", type=float, help="Maximum duration (in seconds) to process from the video.")
+    p.add_argument("--use_veo", action="store_true", help="Use Veo 3.1 to generate a fluid video for each scene.")
+    p.add_argument("--use_director", action="store_true", help="Have Gemini watch the video first and write an edit script.")
+    p.add_argument("--output_format", choices=["mp4", "gif"], help="Output format for the final video.")
+    p.add_argument("--skip_stylize", action="store_true", help="Skip extraction and restyling; assemble from this session's frames.")
+    p.add_argument("--skip_video", action="store_true", help="Stop after restyling (no Veo, no assembly): pre-production.")
+    p.add_argument("--skip_black_frames", action="store_true", help="Skip black frames during extraction.")
+    add_common_args(p)
+    return p
+
+
+def run(argv=None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    S = setup(args, parser)
+    proc = S.config.get("processing", {})
+    fps = pick(args.fps, proc.get("fps"), 12.0)
+    threshold = pick(args.threshold, proc.get("motion_threshold"), 20.0)
+    scene_threshold = pick(args.scene_threshold, proc.get("scene_threshold"), 35.0)
+    max_duration = pick(args.max_duration, proc.get("max_duration"), None)
+    output_format = pick(args.output_format, proc.get("output_format"), "mp4")
+    # store_true flags: either the CLI or the config can turn them on
+    use_veo = args.use_veo or bool(proc.get("use_veo", False))
+    use_director = args.use_director or bool(proc.get("use_director", False))
+    skip_black_frames = args.skip_black_frames or bool(proc.get("skip_black_frames", False))
+    client, metrics, model_tier = S.client, S.metrics, S.model_tier
+
+    # synced Veo segments are reused across sessions, so they are kept per style too
+    segments_cache = os.path.join(CACHE_BASE, "segments", S.style.slug)
+    os.makedirs(segments_cache, exist_ok=True)
+
+    for input_path in args.inputs:
+        input_slug = get_slug(input_path)
+        session_id = args.session_id if args.session_id else f"{uuid.uuid4().hex[:8]}_{input_slug}"
+        logging.info(f"=== Processing: {input_path} (Session ID: {session_id}) ===")
+
+        base_dir = os.path.join(OUTPUT_BASE, session_id)
+        frames_dir = os.path.join(base_dir, "extracted_frames")
+        stylized_dir = os.path.join(base_dir, "stylized_frames")
+        veo_dir = os.path.join(base_dir, "veo_segments")
+        os.makedirs(frames_dir, exist_ok=True)
+        os.makedirs(stylized_dir, exist_ok=True)
+        if use_veo:
+            os.makedirs(veo_dir, exist_ok=True)
+
+        ext = "gif" if output_format == "gif" else "mp4"
+        final_output = os.path.join(base_dir, f"trailer.{ext}")
+        veo_final_output = os.path.join(base_dir, f"trailer_veo.{ext}")
+
+        scenes = []
+        video_fps = 30.0
+
+        if not args.skip_stylize:
+            # === Phase 0: the director (optional) ===
+            script = None
+            if use_director:
+                script_file = os.path.join(base_dir, "director_script.json")
+                if os.path.exists(script_file):
+                    logging.info(f"Loading existing Director Script from {script_file}...")
+                    with open(script_file, "r") as f:
+                        script = json.load(f)
+                else:
+                    logging.info("=== Phase 0: The Director Phase ===")
+                    script = get_video_script(client, input_path, base_dir, metrics=metrics)
+                    if script:
+                        with open(script_file, "w") as f:
+                            json.dump(script, f, indent=2)
+
+            logging.info("=== Phase 1: Frame Extraction ===")
+            if not os.path.isfile(input_path):
+                logging.error(f"Input video file not found: {input_path}")
+                continue
+            if script:
+                scenes, video_fps = extract_frames_from_script(input_path, frames_dir, script)
+            else:
+                scenes, video_fps = extract_scenes_from_video(input_path, frames_dir, threshold, scene_threshold, max_duration, skip_black_frames)
+            logging.info(f"Original video FPS was: {video_fps}. Target FPS is {fps}.")
+            if not scenes:
+                logging.warning(f"No scenes/frames extracted for {input_path}. Skipping.")
+                continue
+
+            logging.info("=== Phase 2: Restyling ===")
+            scenes_file = os.path.join(frames_dir, "scenes.json")
+
+            def save_scenes_progress():
+                with open(scenes_file, "w") as f:
+                    json.dump({"fps": video_fps, "style": S.style.name, "scenes": scenes}, f, indent=2)
+
+            stylize_scenes(
+                client, scenes, model_ids=S.model_ids, style=S.style, stylized_dir=stylized_dir, cache_dir=S.cache_dir,
+                session_dir=base_dir, metrics=metrics, batch=S.batch, batch_poll_interval=S.batch_poll_interval,
+                batch_max_wait_hours=S.batch_max_wait_hours, max_workers=S.max_workers, temperature=S.temperature,
+                top_p=S.top_p, top_k=S.top_k, save_progress=save_scenes_progress,
+            )
+
+        else:
+            # --skip_stylize: reuse the scenes and stylized frames of this session
+            scenes_file = os.path.join(frames_dir, "scenes.json")
+            if os.path.exists(scenes_file):
+                with open(scenes_file, "r") as f:
+                    data = json.load(f)
+                    scenes = data["scenes"]
+                    video_fps = data["fps"]
+            else:
+                logging.error(f"Could not find {scenes_file} to resume scenes for {input_path}.")
+                continue
+                
+            stylized_files = sorted(glob.glob(os.path.join(stylized_dir, "*.png")))
+            stylized_frames = [{"path": p, "original_frame_index": int(os.path.basename(p).split('_')[1].split('.')[0])} for p in stylized_files]
+            if not stylized_frames:
+                 logging.warning(f"No existing stylized frames found for {input_path}. Skipping.")
+                 continue
+            
+            # Map back to scenes
+            stylized_dict = {f["original_frame_index"]: f["path"] for f in stylized_frames}
+            for scene in scenes:
+                scene["stylized_frames"] = []
+                for f in scene["frames"]:
+                    if f["original_frame_index"] in stylized_dict:
+                        scene["stylized_frames"].append({
+                            "path": stylized_dict[f["original_frame_index"]],
+                            "original_frame_index": f["original_frame_index"]
+                        })
+
+        if args.skip_video:
+            logging.info("=== Pre-Production Finished! Stylized frames are cached. ===")
+            continue
+
+        logging.info("=== Phase 3: Assembly & Output ===")
+        if use_veo:
+            logging.info(f"Generating Veo segments for {len(scenes)} scenes...")
+            sync_segments = []
+
+            # Per-segment state file. Keyed by seg_id so reruns can skip
+            # scenes already marked 'synced' without re-checking files.
+            # States: "pending" -> "veo_done" -> "synced" -> "failed".
+            veo_progress_path = os.path.join(base_dir, "veo_progress.json")
+            if os.path.exists(veo_progress_path):
+                with open(veo_progress_path, "r") as pf:
+                    veo_progress = json.load(pf)
+            else:
+                veo_progress = {}
+
+            def save_veo_progress():
+                with open(veo_progress_path, "w") as pf:
+                    json.dump(veo_progress, pf, indent=2)
+
+            for scene in scenes:
+                idx = scene["scene_index"]
+                scene_stylized = scene["stylized_frames"]
+
+                if not scene_stylized:
+                    logging.warning(f"Skipping scene {idx}, no stylized frames.")
+                    continue
+
+                # 1. Calculate durations
+                orig_start = scene.get("start_frame", 0) / video_fps
+                orig_end = scene.get("end_frame", 0) / video_fps
+                orig_duration = orig_end - orig_start
+
+                # SEMANTIC NAMING: slug_model_start_end.mp4
+                # Include stylizer tier in the key so flash/pro runs don't
+                # reuse each other's Veo outputs (different stylized frames
+                # produce different-looking Veo videos).
+                seg_id = f"{input_slug}_{model_tier}_{int(orig_start*1000):06d}_{int(orig_end*1000):06d}"
+                seg_path = os.path.join(veo_dir, f"{seg_id}.mp4")
+                sync_seg_path = os.path.join(veo_dir, f"{seg_id}_sync.mp4")
+                global_sync_path = os.path.join(segments_cache, f"{seg_id}_sync.mp4")
+
+                # Short-circuit: prior run already marked this scene synced.
+                prog = veo_progress.get(seg_id, {})
+                if prog.get("state") == "synced" and os.path.exists(sync_seg_path):
+                    logging.info(f"Scene {idx} already synced in prior run — reusing.")
+                    sync_segments.append(sync_seg_path)
+                    continue
+
+                # Check Global Cache First
+                if os.path.exists(global_sync_path):
+                    logging.info(f"Reusing synced segment from library: {seg_id}")
+                    if not os.path.exists(sync_seg_path):
+                        shutil.copy(global_sync_path, sync_seg_path)
+                    sync_segments.append(sync_seg_path)
+                    veo_progress[seg_id] = {"state": "synced", "sync_path": sync_seg_path}
+                    save_veo_progress()
+                    continue
+
+                # Determine Veo request duration
+                if orig_duration <= 4.0:
+                    dur_str = "4"
+                elif orig_duration <= 6.0:
+                    dur_str = "6"
+                else:
+                    dur_str = "8"
+
+                # Generate Veo if not exists
+                if not os.path.exists(seg_path):
+                    veo_progress[seg_id] = {"state": "pending", "dur_str": dur_str}
+                    save_veo_progress()
+                    logging.info(f"Generating Scene {idx}: original {orig_duration:.2f}s -> requesting {dur_str}s Veo")
+                    generate_scene_video(
+                        scene_stylized,
+                        seg_path,
+                        duration_seconds=dur_str,
+                        scene_description=scene.get("description", ""),
+                        metrics=metrics,
+                        client=client,
+                        video_prompt=S.style.video,
+                    )
+                    if os.path.exists(seg_path):
+                        veo_progress[seg_id] = {"state": "veo_done", "veo_path": seg_path, "dur_str": dur_str}
+                        save_veo_progress()
+
+                # 2. SYNC LOGIC: Slice audio and conform video
+                if os.path.exists(seg_path) and not os.path.exists(sync_seg_path):
+                    logging.info(f"Synchronizing Scene {idx} to exactly {orig_duration:.2f}s...")
+                    try:
+                        # Slice original audio and conform Veo video to the
+                        # original scene's duration. dur_str is the length
+                        # Veo actually produced (4 / 6 / 8s).
+                        veo_src_seconds = float(dur_str)
+                        subprocess.run([
+                            "ffmpeg", "-y",
+                            "-i", seg_path, # The Veo video
+                            "-ss", f"{orig_start:.3f}", "-t", f"{orig_duration:.3f}", "-i", input_path, # Source audio
+                            "-filter_complex", f"[0:v]setpts=({orig_duration}/{veo_src_seconds})*PTS[v]",
+                            "-map", "[v]", "-map", "1:a:0",
+                            "-c:v", "libx264", "-c:a", "aac", "-shortest",
+                            sync_seg_path
+                        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+                        # Save to global cache
+                        shutil.copy(sync_seg_path, global_sync_path)
+                        veo_progress[seg_id] = {"state": "synced", "veo_path": seg_path, "sync_path": sync_seg_path}
+                        save_veo_progress()
+
+                    except Exception as e:
+                        logging.error(f"Failed to sync scene {idx}: {e}")
+                        veo_progress[seg_id] = {"state": "failed", "reason": str(e), "veo_path": seg_path}
+                        save_veo_progress()
+                        if os.path.exists(seg_path):
+                            sync_seg_path = seg_path
+
+                if os.path.exists(sync_seg_path):
+                    sync_segments.append(sync_seg_path)
+
+            # 3. Final Concat
+            if sync_segments:
+                concat_list_path = os.path.join(veo_dir, "concat_list.txt")
+                with open(concat_list_path, "w") as f:
+                    for seg in sync_segments:
+                        f.write(f"file '{os.path.abspath(seg)}'\n")
+
+                logging.info(f"Concatenating {len(sync_segments)} synced segments into final trailer...")
+                try:
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list_path, "-c", "copy", veo_final_output],
+                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                    )
+                    logging.info(f"Done! Perfectly Synced Trailer saved to: {veo_final_output}")
+                except Exception as e:
+                    logging.error(f"Final concatenation failed: {e}")
+            else:
+                logging.error("No valid segments to assemble.")
+
+        else:
+            # Assembly without Veo
+            all_stylized_ordered = []
+            for scene in scenes:
+                all_stylized_ordered.extend(scene["stylized_frames"])
+
+            create_video_from_frames(all_stylized_ordered, final_output, fps)
+            logging.info(f"Initial assembled video saved to: {final_output}. Now adding original audio...")
+
+            final_with_audio_path = final_output.replace(f".{ext}", f"_with_audio.{ext}")
+            try:
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", 
+                        "-i", final_output, 
+                        "-i", input_path, 
+                        "-c:v", "copy", 
+                        "-c:a", "aac", 
+                        "-map", "0:v:0", 
+                        "-map", "1:a:0", 
+                        "-shortest", 
+                        final_with_audio_path
+                    ],
+                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
+                logging.info(f"Done! Standard Video with original audio saved to: {final_with_audio_path}")
+            except subprocess.CalledProcessError:
+                logging.error("Error adding audio with ffmpeg. The silent video is available.")
+            except FileNotFoundError:
+                logging.error("ffmpeg not found. The silent video is available.")
+
+    print(metrics)
+
+
+def main(argv=None) -> None:
+    run_guarded(lambda: run(argv))
+
+
+if __name__ == "__main__":
+    main()

@@ -3,10 +3,9 @@ import sys
 import tempfile
 import unittest
 
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
-from main import load_config
-from model_catalog import (
+from nanoghibli.workflows.trailer import load_config
+from nanoghibli.core.catalog import (
     model_cache_slug,
     model_provider,
     normalize_image_grid_model,

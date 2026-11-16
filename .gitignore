@@ -13,3 +13,6 @@ venv/
 **/.DS_Store
 *.log
 
+
+# editable install metadata
+*.egg-info/

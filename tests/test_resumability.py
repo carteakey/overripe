@@ -13,10 +13,9 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
-import batch_stylizer
-from models import QuotaExceededError
+from nanoghibli.core import batch as batch_stylizer
+from nanoghibli.core.models import QuotaExceededError
 
 
 class TestScenesJsonHotWrite(unittest.TestCase):

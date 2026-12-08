@@ -6,15 +6,21 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from overripe.core.batch import poll_batch_job, process_batch_results
+from overripe.core.catalog import normalize_stylizer_model
+from overripe.core.inputs import list_photo_paths
 from overripe.core import styles
+from overripe.workflows.common import resolve_cache_base
 
 
 def _image_paths(input_dir: str):
-    exts = {".jpg", ".jpeg", ".png", ".webp"}
-    return [
-        p for p in sorted(Path(input_dir).iterdir())
-        if p.is_file() and p.suffix.lower() in exts
-    ]
+    return [Path(p) for p in list_photo_paths(input_dir)]
+
+
+def _resolve_model_id(raw: str) -> str:
+    try:
+        return normalize_stylizer_model(raw)
+    except ValueError:
+        return raw.strip()
 
 
 def main(argv=None) -> int:
@@ -22,17 +28,19 @@ def main(argv=None) -> int:
         prog="overripe batch pull",
         description="Poll and pull a known Gemini Batch image-stylization job."
     )
-    parser.add_argument("--job_name", required=True)
-    parser.add_argument("--input_dir", required=True)
-    parser.add_argument("--session_dir", required=True)
-    parser.add_argument("--model_id", required=True)
+    parser.add_argument("--job-name", "--job_name", dest="job_name", required=True)
+    parser.add_argument("--input-dir", "--input_dir", dest="input_dir", required=True)
+    parser.add_argument("--session-dir", "--session_dir", dest="session_dir", required=True)
+    parser.add_argument("--model", "--model-id", "--model_id", dest="model_id", required=True)
     parser.add_argument("--poll", action="store_true")
-    parser.add_argument("--poll_interval", type=int, default=30)
-    parser.add_argument("--max_wait_hours", type=float, default=24.0)
+    parser.add_argument("--poll-interval", "--poll_interval", dest="poll_interval", type=int, default=30)
+    parser.add_argument("--max-wait-hours", "--max_wait_hours", dest="max_wait_hours", type=float, default=24.0)
     parser.add_argument("--style", default=None, help="A style preset (see overripe.core.styles); default painterly.")
     parser.add_argument("--style-text", dest="style_text", default=None, help="Your own style, in words.")
     parser.add_argument("--style-file", dest="style_file", default=None, help="Your own style, from a text file.")
-    parser.add_argument("--vertexai", "--use_vertex", "--enterprise", dest="vertexai", action="store_true", default=None)
+    parser.add_argument("--vertexai", "--use-vertex", "--use_vertex", "--enterprise", dest="vertexai", action="store_true", default=None)
+    parser.add_argument("--aistudio", "--ai-studio", dest="vertexai", action="store_false")
+    parser.add_argument("--api-key", "--api_key", dest="api_key", default=None)
     parser.add_argument("--project", default=None)
     parser.add_argument("--location", default=None)
     parser.add_argument("--credentials", default=None)
@@ -46,6 +54,7 @@ def main(argv=None) -> int:
         project=args.project,
         location=args.location,
         credentials_path=args.credentials,
+        api_key=args.api_key,
     )
 
     frames = _image_paths(args.input_dir)
@@ -55,7 +64,7 @@ def main(argv=None) -> int:
 
     session_dir = Path(args.session_dir)
     output_dir = session_dir / "stylized_frames"
-    cache_dir = Path("data/cache/stylized") / style.slug
+    cache_dir = Path(resolve_cache_base()) / "stylized" / style.slug
     os.makedirs(output_dir, exist_ok=True)
     os.makedirs(cache_dir, exist_ok=True)
 
@@ -85,13 +94,14 @@ def main(argv=None) -> int:
             print(f"{args.job_name} is {state}; not pulling yet.")
             return 1
 
+    model_id = _resolve_model_id(args.model_id)
     results = process_batch_results(
         client,
         job,
         items,
         output_dir=str(output_dir),
         cache_dir=str(cache_dir),
-        model_id=args.model_id,
+        model_id=model_id,
     )
     print(f"Pulled {len(results)}/{len(items)} results into {output_dir}")
     return 0

@@ -1,6 +1,6 @@
 # overripe
 
-Restyle folders of images with Gemini's image models (Nano Banana 2 and Pro), in batch, cached and cost-tracked.
+Restyle folders of images with Gemini's image models (Nano Banana 3, Nano Banana 2, and Pro), in batch, cached and cost-tracked.
 A small library, and a few workflows built on it.
 
 The name is a nod to [Nano Banana](https://gemini.google/overview/image-generation/), the late-night LMArena codename
@@ -17,7 +17,7 @@ overripe images photos/ --style-text "a linocut print, two colours" --batch
 - **Resume after a quota stop:** progress is written as it goes; rerun with the same `--session_id`.
 - **Costs per run:** printed at the end, per model, with the batch rate where it applied.
 - **Model rotation:** spread a run across models' separate daily limits (`--stylizer_models flash,pro-2k`).
-- **Scene context:** each image gets a one-line description (Flash-Lite) that is put in its prompt.
+- **Scene context:** each image gets a one-line description (Flash-Lite, run concurrently) that is put in its prompt; pass `--no-describe` to skip.
 
 ## Library and workflows
 
@@ -63,7 +63,7 @@ python3.11 -m venv .venv
 .venv/bin/pip install -e ".[video]"     # plus the video workflows (OpenCV, scene detection); they also need ffmpeg
 ```
 
-Keys go in `.env` (see `.env.example`): `GEMINI_API_KEY` for Google AI Studio, or `GOOGLE_GENAI_USE_VERTEXAI=true` with
+Keys go in `.env` (see `.env.example`): `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) for Google AI Studio (the default; pass `--aistudio` or `--api-key <key>` to override), or `GOOGLE_GENAI_USE_VERTEXAI=true` with
 `GOOGLE_CLOUD_PROJECT` for Vertex AI (or pass `--vertexai --project <id>`). The Batch API path needs AI Studio; on
 Vertex the run falls back to concurrent requests. OpenAI models in a rotation need `OPENAI_API_KEY` and the `[openai]` extra.
 
@@ -73,7 +73,8 @@ Vertex the run falls back to concurrent requests. OpenAI models in a rotation ne
 |---|---|
 | `painterly` (default) | a hand-painted illustration: clean outlines, restrained painted texture |
 | `watercolor` | loose watercolor: transparent washes, soft edges |
-| `ghibli-homage` | the project's original prompt, kept as an example of a fuller style |
+| `ghibli-homage` | restrained 90s anime homage — on `nb3` / `nb3-2k`, stylizes people while keeping photo backgrounds realistic (hybrid look) |
+| `ghibli-full` | warm, luminous full-frame 90s Studio Ghibli anime screenshot — both characters and entire background painted in watercolor & gouache (great on `nb3-2k` at `--temperature 1.0`) |
 
 Or bring your own: `--style-text "..."` or `--style-file style.txt`. Every style ends with the same instruction to keep
 the source's composition, colours and framing and invent nothing (`FAITHFUL` in `core/styles.py`). Each style has its own
@@ -83,12 +84,14 @@ cache folder (`data/cache/stylized/<style>/`), so a cached image is only reused 
 ## Images
 
 ```bash
-overripe images data/input/my_photos/ --stylizer_model pro --session_id my_collection
+overripe images data/input/my_photos/ --stylizer-model nb3-2k --session-id my_collection
+overripe images ~/Pictures/trip/ -o ~/Pictures/trip_painted --style watercolor --no-describe --batch
 ```
 
-- Output: `data/output/<session_id>/stylized_frames/`, with `scenes.json` (descriptions, what is done).
-- **Models:** `--stylizer_model pro` (Nano Banana Pro), `flash` (Nano Banana 2), or `nano-banana` (Gemini 2.5 Flash
-  Image, a larger daily pool). `--stylizer_models flash,pro-2k,gpt-image-1.5-high-fidelity,pro` round-robins across
+- Output: `data/output/<session_id>/stylized_frames/` (or `-o / --output <dir>`), with `scenes.json` (descriptions, what is done) and a side-by-side `gallery.html`.
+- Cache: `data/cache/stylized/<style>/` inside a checkout, `~/.cache/overripe/stylized/<style>/` when invoked elsewhere, or `OVERRIPE_CACHE_DIR`.
+- **Models:** `--stylizer_model nano-banana-3` (`nb3`, plus `nb3-2k` / `nb3-4k` / `nb3-8k` for higher resolutions), `pro` (Nano Banana Pro), `flash` (Nano Banana 2), or `nano-banana` (Gemini 2.5 Flash
+  Image, a larger daily pool). `--stylizer_models nb3,flash,pro-2k,gpt-image-1.5-high-fidelity,pro` round-robins across
   models' separate daily limits.
 - **Manual ChatGPT fallback:** put `chatgpt-manual` in the rotation when the API limits are tight. The run writes a
   queue to `data/output/<session_id>/manual_chatgpt/README.md`; save the ChatGPT Images results under the listed
@@ -141,7 +144,7 @@ stills-only trailer from restyled images and the source audio. `--help` on each 
 
 ## Model comparison grid
 
-`overripe grid` runs a prompt library (`prompts/image_grid.yaml`) through Nano Banana Pro, Nano Banana 2 and Imagen 4,
+`overripe grid` runs a prompt library (`prompts/image_grid.yaml`) through Nano Banana 3, Nano Banana Pro, Nano Banana 2 and Imagen 4,
 and writes the images, a CSV leaderboard, an HTML report and a manual lane for ChatGPT Images.
 
 ```bash
@@ -160,11 +163,11 @@ The tests make no network calls and need no keys: `tests/conftest.py` fails any 
 env -u GEMINI_API_KEY -u GOOGLE_API_KEY -u OPENAI_API_KEY .venv/bin/python -m pytest --strict-config --strict-markers -q
 ```
 
-`requirements.txt` is the human-edited input list; after changing it, regenerate the lock and review the diff:
+`pyproject.toml` is the single dependency source of truth; after changing it, regenerate `requirements.lock` and review the diff:
 
 ```bash
-uv pip compile --universal --python-version 3.11 --no-annotate --output-file requirements.lock requirements.txt
+uv pip compile --universal --python-version 3.11 --all-extras --no-annotate --output-file requirements.lock pyproject.toml
 ```
 
-Committed work is tracked in the [Linear project](https://linear.app/carteakey/project/nanoghibli-7904a51da414);
+Committed work is tracked in [GitHub Issues](https://github.com/carteakey/overripe/issues);
 `TODO.md` holds only speculative ideas.

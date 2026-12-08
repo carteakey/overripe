@@ -22,6 +22,7 @@ from overripe.core.client import get_genai_client
 from PIL import Image
 
 from overripe.core.catalog import (
+    api_model_and_image_size,
     model_cache_slug,
     model_label,
     normalize_image_grid_models,
@@ -184,14 +185,24 @@ def generate_image(
                     metrics.add_image(model_id)
                     return {"status": "generated", "path": out_path}
             else:
+                api_model, variant_image_size = api_model_and_image_size(model_id)
+                resolved_size = variant_image_size or prompt.image_size
+                gen_kwargs: Dict[str, Any] = {
+                    "response_modalities": ["TEXT", "IMAGE"],
+                    "temperature": 0.7,
+                    "top_p": 0.95,
+                }
+                img_cfg_kwargs: Dict[str, Any] = {}
+                if prompt.aspect_ratio:
+                    img_cfg_kwargs["aspect_ratio"] = prompt.aspect_ratio
+                if resolved_size:
+                    img_cfg_kwargs["image_size"] = resolved_size
+                if img_cfg_kwargs:
+                    gen_kwargs["image_config"] = types.ImageConfig(**img_cfg_kwargs)
                 response = client.models.generate_content(
-                    model=model_id,
+                    model=api_model,
                     contents=[full_prompt],
-                    config=types.GenerateContentConfig(
-                        response_modalities=["TEXT", "IMAGE"],
-                        temperature=0.7,
-                        top_p=0.95,
-                    ),
+                    config=types.GenerateContentConfig(**gen_kwargs),
                 )
                 metrics.add_usage(response, model_id)
                 saved = save_first_gemini_content_image(response, out_path)
@@ -260,15 +271,15 @@ def score_image(
 
     for attempt in range(max_retries):
         try:
-            image = Image.open(image_path)
-            response = client.models.generate_content(
-                model=JUDGE_MODEL,
-                contents=[judge_prompt, image],
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.0,
-                ),
-            )
+            with Image.open(image_path) as image:
+                response = client.models.generate_content(
+                    model=JUDGE_MODEL,
+                    contents=[judge_prompt, image],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.0,
+                    ),
+                )
             metrics.add_usage(response, JUDGE_MODEL)
             score = extract_json_object(response.text or "")
             score["judge_model"] = JUDGE_MODEL
@@ -409,6 +420,7 @@ def run_grid(args: argparse.Namespace) -> None:
             project=args.project,
             location=args.location,
             credentials_path=args.credentials,
+            api_key=args.api_key,
         )
 
     metrics = UsageMetrics(model_tier="image_grid")
@@ -473,21 +485,25 @@ def run_grid(args: argparse.Namespace) -> None:
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(prog="overripe grid", description="Run an image model comparison grid.")
     parser.add_argument("--prompts", default=DEFAULT_PROMPT_LIBRARY, help="YAML prompt library.")
-    parser.add_argument("--models", default=None, help="Comma-separated models. Defaults to Nano Banana Pro, Nano Banana 2, Imagen 4 Fast/Standard/Ultra.")
-    parser.add_argument("--output_root", default=DEFAULT_OUTPUT_ROOT)
-    parser.add_argument("--session_id", default=None)
+    parser.add_argument("--models", default=None, help="Comma-separated models. Defaults to Nano Banana 3, Nano Banana Pro, Nano Banana 2, Imagen 4 Fast/Standard/Ultra.")
+    parser.add_argument("--output-root", "--output_root", dest="output_root", default=DEFAULT_OUTPUT_ROOT)
+    parser.add_argument("--session-id", "--session_id", dest="session_id", default=None)
     parser.add_argument("--limit", type=int, default=None, help="Only run the first N prompts.")
-    parser.add_argument("--prepare_only", action="store_true", help="Create report shell and manual upload instructions without API calls.")
-    parser.add_argument("--score_existing", action="store_true", help="Do not generate new images; rebuild reports and optionally score files already on disk.")
-    parser.add_argument("--skip_score", action="store_true", help="Generate images without judge scoring.")
-    parser.add_argument("--include_manual", action="store_true", default=True, help="Include manual ChatGPT image placeholders.")
-    parser.add_argument("--no_manual", dest="include_manual", action="store_false", help="Do not include manual ChatGPT placeholders.")
-    parser.add_argument("--vertexai", "--use_vertex", "--enterprise", dest="vertexai", action="store_true", default=None,
+    parser.add_argument("--prepare-only", "--prepare_only", dest="prepare_only", action="store_true", help="Create report shell and manual upload instructions without API calls.")
+    parser.add_argument("--score-existing", "--score_existing", dest="score_existing", action="store_true", help="Do not generate new images; rebuild reports and optionally score files already on disk.")
+    parser.add_argument("--skip-score", "--skip_score", dest="skip_score", action="store_true", help="Generate images without judge scoring.")
+    parser.add_argument("--include-manual", "--include_manual", dest="include_manual", action="store_true", default=True, help="Include manual ChatGPT image placeholders.")
+    parser.add_argument("--no-manual", "--no_manual", dest="include_manual", action="store_false", help="Do not include manual ChatGPT placeholders.")
+    parser.add_argument("--vertexai", "--use-vertex", "--use_vertex", "--enterprise", dest="vertexai", action="store_true", default=None,
                         help="Use Google Cloud Vertex AI (Gemini Enterprise Agent Platform) instead of Google AI Studio.")
+    parser.add_argument("--aistudio", "--ai-studio", dest="vertexai", action="store_false",
+                        help="Force Google AI Studio (Gemini Developer API) even if Vertex AI is configured.")
+    parser.add_argument("--api-key", "--api_key", dest="api_key", default=None,
+                        help="Direct Google AI Studio API key (overrides GEMINI_API_KEY / GOOGLE_API_KEY).")
     parser.add_argument("--project", default=None, help="Google Cloud project ID (for Vertex AI / $300 trial).")
     parser.add_argument("--location", default=None, help="Google Cloud region/location (default: us-central1).")
     parser.add_argument("--credentials", default=None, help="Path to Google Cloud Service Account JSON credentials.")
-    parser.add_argument("--max_retries", type=int, default=3)
+    parser.add_argument("--max-retries", "--max_retries", dest="max_retries", type=int, default=3)
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
     setup_logging(args.verbose)

@@ -19,13 +19,13 @@ import shutil
 import subprocess
 import uuid
 
-from overripe.core.config import load_config, pick  # noqa: F401  (load_config kept importable from here)
+from overripe.core.config import atomic_write_json, load_config, pick  # noqa: F401  (load_config kept importable from here)
 from overripe.core.run import stylize_scenes
 from overripe.video.assemble import create_video_from_frames
 from overripe.video.director import get_video_script
 from overripe.video.extract import extract_frames_from_script, extract_scenes_from_video
 from overripe.video.veo import generate_scene_video
-from overripe.workflows.common import CACHE_BASE, OUTPUT_BASE, add_common_args, get_slug, run_guarded, setup
+from overripe.workflows.common import CACHE_BASE, OUTPUT_BASE, add_common_args, get_slug, resolve_cache_base, run_guarded, setup
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -33,14 +33,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("inputs", nargs="+", help="Video file(s).")
     p.add_argument("--fps", type=float, help="Target FPS for the output video.")
     p.add_argument("--threshold", type=float, help="Motion threshold for video frame extraction.")
-    p.add_argument("--scene_threshold", type=float, help="Scene change threshold.")
-    p.add_argument("--max_duration", type=float, help="Maximum duration (in seconds) to process from the video.")
-    p.add_argument("--use_veo", action="store_true", help="Use Veo 3.1 to generate a fluid video for each scene.")
-    p.add_argument("--use_director", action="store_true", help="Have Gemini watch the video first and write an edit script.")
-    p.add_argument("--output_format", choices=["mp4", "gif"], help="Output format for the final video.")
-    p.add_argument("--skip_stylize", action="store_true", help="Skip extraction and restyling; assemble from this session's frames.")
-    p.add_argument("--skip_video", action="store_true", help="Stop after restyling (no Veo, no assembly): pre-production.")
-    p.add_argument("--skip_black_frames", action="store_true", help="Skip black frames during extraction.")
+    p.add_argument("--scene-threshold", "--scene_threshold", dest="scene_threshold", type=float, help="Scene change threshold.")
+    p.add_argument("--max-duration", "--max_duration", dest="max_duration", type=float, help="Maximum duration (in seconds) to process from the video.")
+    p.add_argument("--use-veo", "--use_veo", dest="use_veo", action="store_true", help="Use Veo 3.1 to generate a fluid video for each scene.")
+    p.add_argument("--use-director", "--use_director", dest="use_director", action="store_true", help="Have Gemini watch the video first and write an edit script.")
+    p.add_argument("--output-format", "--output_format", dest="output_format", choices=["mp4", "gif"], help="Output format for the final video.")
+    p.add_argument("--skip-stylize", "--skip_stylize", dest="skip_stylize", action="store_true", help="Skip extraction and restyling; assemble from this session's frames.")
+    p.add_argument("--skip-video", "--skip_video", dest="skip_video", action="store_true", help="Stop after restyling (no Veo, no assembly): pre-production.")
+    p.add_argument("--skip-black-frames", "--skip_black_frames", dest="skip_black_frames", action="store_true", help="Skip black frames during extraction.")
     add_common_args(p)
     return p
 
@@ -61,13 +61,19 @@ def run(argv=None) -> None:
     skip_black_frames = args.skip_black_frames or bool(proc.get("skip_black_frames", False))
     client, metrics, model_tier = S.client, S.metrics, S.model_tier
 
+    animator_cfg = S.config.get("models", {}).get("animator", {})
+    veo_model = animator_cfg.get("name", "veo-3.1-fast-generate-preview")
+    veo_person_generation = animator_cfg.get("person_generation", "allow_adult")
+
     # synced Veo segments are reused across sessions, so they are kept per style too
-    segments_cache = os.path.join(CACHE_BASE, "segments", S.style.slug)
+    segments_cache = os.path.join(resolve_cache_base(), "segments", S.style.slug)
     os.makedirs(segments_cache, exist_ok=True)
 
     for input_path in args.inputs:
         input_slug = get_slug(input_path)
         session_id = args.session_id if args.session_id else f"{uuid.uuid4().hex[:8]}_{input_slug}"
+        if args.session_id and len(args.inputs) > 1:
+            session_id = f"{args.session_id}_{input_slug}"
         logging.info(f"=== Processing: {input_path} (Session ID: {session_id}) ===")
 
         base_dir = os.path.join(OUTPUT_BASE, session_id)
@@ -99,8 +105,7 @@ def run(argv=None) -> None:
                     logging.info("=== Phase 0: The Director Phase ===")
                     script = get_video_script(client, input_path, base_dir, metrics=metrics)
                     if script:
-                        with open(script_file, "w") as f:
-                            json.dump(script, f, indent=2)
+                        atomic_write_json(script_file, script)
 
             logging.info("=== Phase 1: Frame Extraction ===")
             if not os.path.isfile(input_path):
@@ -119,14 +124,13 @@ def run(argv=None) -> None:
             scenes_file = os.path.join(frames_dir, "scenes.json")
 
             def save_scenes_progress():
-                with open(scenes_file, "w") as f:
-                    json.dump({"fps": video_fps, "style": S.style.name, "scenes": scenes}, f, indent=2)
+                atomic_write_json(scenes_file, {"fps": video_fps, "style": S.style.name, "scenes": scenes})
 
             stylize_scenes(
                 client, scenes, model_ids=S.model_ids, style=S.style, stylized_dir=stylized_dir, cache_dir=S.cache_dir,
                 session_dir=base_dir, metrics=metrics, batch=S.batch, batch_poll_interval=S.batch_poll_interval,
                 batch_max_wait_hours=S.batch_max_wait_hours, max_workers=S.max_workers, temperature=S.temperature,
-                top_p=S.top_p, top_k=S.top_k, save_progress=save_scenes_progress,
+                top_p=S.top_p, top_k=S.top_k, describe=S.describe, save_progress=save_scenes_progress,
             )
 
         else:
@@ -178,8 +182,7 @@ def run(argv=None) -> None:
                 veo_progress = {}
 
             def save_veo_progress():
-                with open(veo_progress_path, "w") as pf:
-                    json.dump(veo_progress, pf, indent=2)
+                atomic_write_json(veo_progress_path, veo_progress)
 
             for scene in scenes:
                 idx = scene["scene_index"]
@@ -241,6 +244,8 @@ def run(argv=None) -> None:
                         metrics=metrics,
                         client=client,
                         video_prompt=S.style.video,
+                        model_id=veo_model,
+                        person_generation=veo_person_generation,
                     )
                     if os.path.exists(seg_path):
                         veo_progress[seg_id] = {"state": "veo_done", "veo_path": seg_path, "dur_str": dur_str}
@@ -259,7 +264,7 @@ def run(argv=None) -> None:
                             "-i", seg_path, # The Veo video
                             "-ss", f"{orig_start:.3f}", "-t", f"{orig_duration:.3f}", "-i", input_path, # Source audio
                             "-filter_complex", f"[0:v]setpts=({orig_duration}/{veo_src_seconds})*PTS[v]",
-                            "-map", "[v]", "-map", "1:a:0",
+                            "-map", "[v]", "-map", "1:a:0?",
                             "-c:v", "libx264", "-c:a", "aac", "-shortest",
                             sync_seg_path
                         ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -317,7 +322,7 @@ def run(argv=None) -> None:
                         "-c:v", "copy", 
                         "-c:a", "aac", 
                         "-map", "0:v:0", 
-                        "-map", "1:a:0", 
+                        "-map", "1:a:0?", 
                         "-shortest", 
                         final_with_audio_path
                     ],

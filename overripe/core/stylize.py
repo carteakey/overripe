@@ -14,7 +14,7 @@ from tqdm import tqdm
 from typing import List, Optional
 
 from overripe.core.models import FrameInfo, UsageMetrics, QuotaExceededError
-from overripe.core.catalog import model_cache_slug, model_provider
+from overripe.core.catalog import api_model_and_image_size, model_cache_slug, model_provider
 from overripe.core.client import get_genai_client
 from overripe.core import styles
 
@@ -42,12 +42,12 @@ def get_scene_description(client: genai.Client, frame_path: str, metrics: UsageM
     try:
         if frame_path.lower().endswith((".heic", ".heif")) and register_heif_opener is None:
             raise RuntimeError("HEIC input requires the `pillow-heif` package.")
-        image = Image.open(frame_path)
         prompt = "Describe the main subjects, setting, and lighting in this image in one short sentence (max 15 words). Focus on what is visible."
-        response = client.models.generate_content(
-            model="gemini-3.1-flash-lite-preview",
-            contents=[prompt, image]
-        )
+        with Image.open(frame_path) as image:
+            response = client.models.generate_content(
+                model="gemini-3.1-flash-lite-preview",
+                contents=[prompt, image]
+            )
         if metrics:
             metrics.add_usage(response, "gemini-3.1-flash-lite-preview")
             metrics.add_description()
@@ -74,7 +74,7 @@ def _generate_openai_image(input_path: str, prompt: str, model_id: str):
     except ImportError as e:
         raise RuntimeError(
             "OpenAI stylization requires the `openai` package. "
-            "Install requirements.txt and set OPENAI_API_KEY."
+            "Install `pip install 'overripe[openai]'` and set OPENAI_API_KEY."
         ) from e
 
     if input_path.lower().endswith((".heic", ".heif")) and register_heif_opener is None:
@@ -144,20 +144,24 @@ def process_single_frame(client: genai.Client, frame_info: FrameInfo, output_dir
                     "original_frame_index": orig_index
                 }
 
-            image = Image.open(input_path)
-            response = client.models.generate_content(
-                model=model_id,
-                contents=[full_prompt, image],
-                config=types.GenerateContentConfig(
-                    temperature=temperature,
-                    top_p=top_p,
-                    top_k=top_k,
-                    http_options={'timeout': 60000}, # 60 seconds timeout
+            api_model, image_size = api_model_and_image_size(model_id)
+            config_kwargs = {
+                "response_modalities": ["TEXT", "IMAGE"],
+                "temperature": temperature,
+                "top_p": top_p,
+                "top_k": top_k,
+                "http_options": {"timeout": 60000},  # 60 seconds timeout
+            }
+            if image_size:
+                config_kwargs["image_config"] = types.ImageConfig(image_size=image_size)
+            with Image.open(input_path) as image:
+                response = client.models.generate_content(
+                    model=api_model,
+                    contents=[full_prompt, image],
+                    config=types.GenerateContentConfig(**config_kwargs),
                 )
-            )
             if metrics:
                 metrics.add_usage(response, model_id)
-                metrics.add_image(model_id)
             
             for part in (response.parts or []):
                 if getattr(part, 'thought', False):
@@ -169,6 +173,8 @@ def process_single_frame(client: genai.Client, frame_info: FrameInfo, output_dir
                     if not os.path.exists(cache_dir):
                         os.makedirs(cache_dir)
                     out_img.save(cache_path)
+                    if metrics:
+                        metrics.add_image(model_id)
                     
                     return {
                         "path": out_path,

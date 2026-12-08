@@ -7,7 +7,21 @@ name = "overripe"
 version = "3.0.0"
 description = "Restyle folders of images with Gemini image models, in batch, cached and cost-tracked; optional video workflows on top."
 readme = "README.md"
+license = {file = "LICENSE"}
+authors = [{name = "Kartikey Chauhan"}]
 requires-python = ">=3.11"
+keywords = ["gemini", "nano-banana", "image-generation", "batch-api", "style-transfer", "video"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Graphics",
+    "Topic :: Multimedia :: Video",
+]
 # The library and the images workflow. requirements.lock pins the whole graph (all extras) for CI.
 dependencies = [
     "google-genai",
@@ -19,6 +33,12 @@ dependencies = [
     "PyYAML",
     "tqdm",
 ]
+
+[project.urls]
+Homepage = "https://github.com/carteakey/overripe"
+Repository = "https://github.com/carteakey/overripe"
+Issues = "https://github.com/carteakey/overripe/issues"
+Changelog = "https://github.com/carteakey/overripe/blob/master/CHANGELOG.md"
 
 [project.optional-dependencies]
 # overripe trailer / stills / sequence: frame extraction, scene detection, video assembly

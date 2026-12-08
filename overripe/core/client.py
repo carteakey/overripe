@@ -5,7 +5,6 @@ import os
 import logging
 from typing import Optional, Dict, Any, Tuple
 
-from dotenv import load_dotenv
 from google import genai
 from google.api_core import exceptions
 from google.genai import errors
@@ -26,16 +25,15 @@ def resolve_genai_config(
     Returns:
         (use_vertexai, project, location, credentials_path, api_key)
     """
-    load_dotenv()
     gcp_cfg = (config or {}).get("google_cloud", {})
 
     # 1. Determine use_vertexai
     is_vertex = None
     if use_vertexai is not None:
         is_vertex = bool(use_vertexai)
-    elif "use_vertexai" in gcp_cfg:
+    elif gcp_cfg.get("use_vertexai") is not None:
         is_vertex = bool(gcp_cfg.get("use_vertexai"))
-    elif "vertexai" in (config or {}):
+    elif (config or {}).get("vertexai") is not None:
         is_vertex = bool((config or {}).get("vertexai"))
     else:
         # Check environment variables
@@ -70,27 +68,31 @@ def resolve_genai_config(
         or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
     )
 
-    # 5. API key
-    resolved_api_key = (
+    # 5. API key & fallback backend inference
+    ai_studio_key = (
         api_key
-        or gcp_cfg.get("api_key")
         or (config or {}).get("api_key")
-        or os.getenv("VERTEX_API_KEY") if is_vertex else None
+        or os.getenv("GEMINI_API_KEY")
+        or os.getenv("GOOGLE_API_KEY")
     )
-    if not resolved_api_key:
-        resolved_api_key = (
-            api_key
-            or (config or {}).get("api_key")
-            or os.getenv("GEMINI_API_KEY")
-            or os.getenv("GOOGLE_API_KEY")
-        )
 
-    # If is_vertex is still None, infer from project / creds vs API key
+    # If is_vertex is still None, infer from project / creds vs AI Studio API key
     if is_vertex is None:
-        if (resolved_project or resolved_creds_path) and not os.getenv("GEMINI_API_KEY"):
+        if (resolved_project or resolved_creds_path) and not ai_studio_key:
             is_vertex = True
         else:
             is_vertex = False
+
+    if is_vertex:
+        resolved_api_key = (
+            api_key
+            or gcp_cfg.get("api_key")
+            or (config or {}).get("api_key")
+            or os.getenv("VERTEX_API_KEY")
+            or ai_studio_key
+        )
+    else:
+        resolved_api_key = ai_studio_key
 
     if is_vertex and not resolved_location:
         resolved_location = "us-central1"

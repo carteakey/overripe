@@ -5,7 +5,9 @@ import unittest
 
 
 from overripe.workflows.trailer import load_config
+from overripe.workflows.batch_pull import _resolve_model_id
 from overripe.core.catalog import (
+    api_model_and_image_size,
     model_cache_slug,
     model_provider,
     normalize_image_grid_model,
@@ -100,6 +102,36 @@ class TestModelCatalog(unittest.TestCase):
             self.assertEqual(load_config(path), {})
         finally:
             os.unlink(path)
+
+    def test_pro_2k_maps_to_real_api_model_with_2k_image_size(self):
+        self.assertEqual(
+            api_model_and_image_size("gemini-3-pro-image-preview-2k"),
+            ("gemini-3-pro-image-preview", "2K"),
+        )
+        self.assertEqual(
+            api_model_and_image_size("gemini-3-pro-image-preview"),
+            ("gemini-3-pro-image-preview", None),
+        )
+
+    def test_batch_pull_normalizes_model_aliases(self):
+        self.assertEqual(_resolve_model_id("nano-banana-2"), "gemini-3.1-flash-image-preview")
+        self.assertEqual(model_cache_slug(_resolve_model_id("nano-banana-2")), "flash")
+
+    def test_nano_banana_3_aliases_slugs_and_resolution_variants(self):
+        self.assertEqual(normalize_stylizer_model("nano-banana-3"), "gemini-nano-banana-3")
+        self.assertEqual(normalize_stylizer_model("nb3"), "gemini-nano-banana-3")
+        self.assertEqual(normalize_stylizer_model("nb3-2k"), "gemini-nano-banana-3-2k")
+        self.assertEqual(normalize_stylizer_model("nano-banana-3-4k"), "gemini-nano-banana-3-4k")
+        self.assertEqual(normalize_stylizer_model("nb3-8k"), "gemini-nano-banana-3-8k")
+        self.assertEqual(normalize_image_grid_model("nb3"), "gemini-nano-banana-3")
+        self.assertIn("gemini-nano-banana-3", normalize_image_grid_models([]))
+        self.assertEqual(model_cache_slug("gemini-nano-banana-3"), "nano_banana_3")
+        self.assertEqual(model_cache_slug("gemini-nano-banana-3-2k"), "nano_banana_3_2k")
+        self.assertEqual(model_provider("gemini-nano-banana-3"), "google")
+        self.assertEqual(api_model_and_image_size("gemini-nano-banana-3"), ("gemini-nano-banana-3", None))
+        self.assertEqual(api_model_and_image_size("gemini-nano-banana-3-2k"), ("gemini-nano-banana-3", "2K"))
+        self.assertEqual(api_model_and_image_size("gemini-nano-banana-3-4k"), ("gemini-nano-banana-3", "4K"))
+        self.assertEqual(api_model_and_image_size("gemini-nano-banana-3-8k"), ("gemini-nano-banana-3", "8K"))
 
 
 if __name__ == "__main__":

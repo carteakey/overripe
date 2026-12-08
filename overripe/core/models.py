@@ -13,6 +13,10 @@ TOKEN_RATES: Dict[str, Tuple[float, float]] = {
     "gemini-3.1-flash-image-preview": (0.50, 3.00),
     "gemini-3-pro-image-preview":     (2.00, 12.00),
     "gemini-3-pro-image-preview-2k":  (2.00, 12.00),
+    "gemini-nano-banana-3":           (1.50, 7.50),
+    "gemini-nano-banana-3-2k":        (1.50, 7.50),
+    "gemini-nano-banana-3-4k":        (1.50, 7.50),
+    "gemini-nano-banana-3-8k":        (1.50, 7.50),
     "gemini-3-flash-preview":         (0.50, 3.00),
     "gemini-3.1-pro":                 (2.00, 12.00),
     "gemini-3.1-pro-preview":         (2.00, 12.00),
@@ -26,6 +30,10 @@ IMAGE_OUTPUT_PRICE: Dict[str, float] = {
     "gemini-3.1-flash-image-preview": 0.067,
     "gemini-3-pro-image-preview":     0.134,
     "gemini-3-pro-image-preview-2k":  0.134,
+    "gemini-nano-banana-3":           0.0336,
+    "gemini-nano-banana-3-2k":        0.0504,
+    "gemini-nano-banana-3-4k":        0.1134,
+    "gemini-nano-banana-3-8k":        0.3402,
     "gpt-image-1.5":                  0.133,
     "imagen-4.0-fast-generate-001":   0.020,
     "imagen-4.0-generate-001":        0.040,
@@ -71,14 +79,23 @@ class UsageMetrics:
         self.descriptions_generated = 0
 
     def add_usage(self, response, model_id: str, is_batch: bool = False):
-        meta = getattr(response, "usage_metadata", None)
+        if isinstance(response, dict):
+            meta = response.get("usageMetadata") or response.get("usage_metadata")
+        else:
+            meta = getattr(response, "usage_metadata", None)
         if meta is None:
             logging.debug(f"No usage_metadata on response from {model_id}; tokens not counted.")
             return
-        prompt = getattr(meta, "prompt_token_count", 0) or 0
-        candidates = getattr(meta, "candidates_token_count", 0) or 0
-        thoughts = getattr(meta, "thoughts_token_count", 0) or 0
-        cached = getattr(meta, "cached_content_token_count", 0) or 0
+        if isinstance(meta, dict):
+            prompt = meta.get("promptTokenCount") or meta.get("prompt_token_count") or 0
+            candidates = meta.get("candidatesTokenCount") or meta.get("candidates_token_count") or 0
+            thoughts = meta.get("thoughtsTokenCount") or meta.get("thoughts_token_count") or 0
+            cached = meta.get("cachedContentTokenCount") or meta.get("cached_content_token_count") or 0
+        else:
+            prompt = getattr(meta, "prompt_token_count", 0) or 0
+            candidates = getattr(meta, "candidates_token_count", 0) or 0
+            thoughts = getattr(meta, "thoughts_token_count", 0) or 0
+            cached = getattr(meta, "cached_content_token_count", 0) or 0
         key = _bucket_key(model_id, is_batch)
         with self._lock:
             bucket = self.tokens.setdefault(
@@ -173,6 +190,13 @@ class UsageMetrics:
             f"Images stylized        : {self.total_images}",
             f"Veo videos             : {self.total_videos} ({self.total_video_seconds:.1f}s)",
         ])
+        if self.images_by_model:
+            lines.append("-" * 44)
+            lines.append("Images by model:")
+            for key, n in self.images_by_model.items():
+                base, is_batch = _split_key(key)
+                tag = " [batch 50%]" if is_batch else ""
+                lines.append(f"  {base}{tag}: {n}")
         if self.tokens:
             lines.append("-" * 44)
             lines.append("Tokens by model:")

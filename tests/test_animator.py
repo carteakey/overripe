@@ -1,20 +1,16 @@
 import os
+import shutil
+import tempfile
 import unittest
 from unittest.mock import patch, MagicMock
-import numpy as np
-import cv2
-import sys
 from PIL import Image
-
-# Add src to path
 
 from overripe.video.assemble import create_video_from_frames
 
 class TestAnimator(unittest.TestCase):
     def setUp(self):
-        self.output_dir = "tests/test_output"
-        if not os.path.exists(self.output_dir):
-            os.makedirs(self.output_dir)
+        self.output_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.output_dir, True)
         
         # Create some dummy images
         self.dummy_frames = []
@@ -23,12 +19,6 @@ class TestAnimator(unittest.TestCase):
             img = Image.new("RGB", (100, 100), color=(i*50, 0, 0))
             img.save(path)
             self.dummy_frames.append({"path": path, "original_frame_index": i})
-
-    def tearDown(self):
-        # Cleanup test output
-        if os.path.exists(self.output_dir):
-            import shutil
-            shutil.rmtree(self.output_dir)
 
     @patch("cv2.VideoWriter")
     def test_create_video(self, mock_videowriter):

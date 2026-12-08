@@ -81,7 +81,7 @@ def build_stills_trailer(
             "-i", str(image_path),
             "-ss", f"{start:.6f}", "-t", f"{duration:.6f}", "-i", audio_source,
             "-vf", vf,
-            "-map", "0:v:0", "-map", "1:a:0",
+            "-map", "0:v:0", "-map", "1:a:0?",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
             "-c:a", "aac", "-shortest",
             str(segment_path),

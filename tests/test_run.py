@@ -103,6 +103,20 @@ class TestStylizeScenes(unittest.TestCase):
         items = batch.call_args.args[1]
         self.assertEqual({i["prompt"] for i in items}, {styles.scene_prompt(style, "a thing")})
 
+    def test_describe_false_skips_scene_descriptions(self):
+        style = styles.PRESETS["painterly"]
+        with patch("overripe.core.run.get_scene_description") as desc, \
+             patch("overripe.core.run.stylize_frames", return_value=[]) as sf:
+            stylize_scenes(
+                _client(), self.scenes, model_ids=[FLASH], style=style, stylized_dir=self.out,
+                cache_dir=os.path.join(self.d, "cache", style.slug), session_dir=self.d,
+                metrics=UsageMetrics(), describe=False,
+            )
+        desc.assert_not_called()
+        self.assertEqual(sf.call_count, 2)
+        for call in sf.call_args_list:
+            self.assertEqual(call.kwargs["scene_description"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

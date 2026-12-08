@@ -63,7 +63,7 @@ def get_video_script(client: genai.Client, video_path: str, session_dir: str, me
 
     # 2. Ask the Director
     prompt = (
-        "You are an expert film editor and Studio Ghibli director. "
+        "You are an expert film editor and animation director. "
         "Watch this video and generate a structured 'Director's Script' for a trailer. "
         "Identify the most visually iconic and narratively important segments. "
         "Return a JSON list of objects, each containing: "

@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, List, Optional
 
 from overripe.core import batch as batch_stylizer
@@ -41,6 +42,7 @@ def stylize_scenes(
     temperature: float = 0.7,
     top_p: float = 0.95,
     top_k: int = 40,
+    describe: bool = True,
     save_progress: Optional[Callable[[], None]] = None,
 ) -> List[dict]:
     """Restyle every frame of every scene; returns all stylized frames in order. `cache_dir` should be per style."""
@@ -49,12 +51,26 @@ def stylize_scenes(
     os.makedirs(cache_dir, exist_ok=True)
     rotation_label = "+".join(model_label(m) for m in model_ids)
 
-    # Pass 1: descriptions, and which frames still need restyling. One bucket per scene so results key back.
+    # Pass 1: optional per-scene descriptions (concurrent when >1 scene needs one), then cache/output check.
+    if describe:
+        to_describe = [s for s in scenes if not s.get("description") and s.get("frames")]
+        if len(to_describe) == 1:
+            to_describe[0]["description"] = get_scene_description(
+                client, to_describe[0]["frames"][0]["path"], metrics=metrics
+            )
+        elif len(to_describe) > 1:
+            workers = max(1, min(max_workers, len(to_describe)))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futs = [
+                    (s, pool.submit(get_scene_description, client, s["frames"][0]["path"], metrics=metrics))
+                    for s in to_describe
+                ]
+                for s, fut in futs:
+                    s["description"] = fut.result()
+
     scene_buckets = []  # [{"scene": ..., "need": [...], "done": [...]}]
     frame_model_counter = 0
     for scene in scenes:
-        if not scene.get("description"):
-            scene["description"] = get_scene_description(client, scene["frames"][0]["path"], metrics=metrics)
         need, done = [], []
         for f in scene["frames"]:
             model_for_frame = model_ids[frame_model_counter % len(model_ids)]
@@ -119,7 +135,7 @@ def stylize_scenes(
                 got = batch_stylizer.run_stylize_batch(
                     client, items, model_id=model_id, output_dir=stylized_dir, cache_dir=cache_dir,
                     session_dir=session_dir, temperature=temperature, top_p=top_p, top_k=top_k,
-                    poll_interval=batch_poll_interval, max_wait_hours=batch_max_wait_hours,
+                    poll_interval=batch_poll_interval, max_wait_hours=batch_max_wait_hours, metrics=metrics,
                 )
                 # The batch response has no reliable per-request usage; bill per image at the batch rate.
                 for _ in got:

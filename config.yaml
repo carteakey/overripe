@@ -1,4 +1,4 @@
-# The default style: a preset (painterly, watercolor, ghibli-homage). --style / --style-text / --style-file override it.
+# The default style: a preset (painterly, watercolor, ghibli-homage, ghibli-full). --style / --style-text / --style-file override it.
 style: painterly
 
 models:
@@ -6,11 +6,13 @@ models:
     name: "gemini-3.1-flash-image-preview"
     # Optional: spread image-generation calls across model-specific daily
     # buckets. CLI --stylizer_models overrides this list.
+    # Supports Nano Banana 3 ("nano-banana-3", "nb3-2k", "nb3-4k", "nb3-8k"),
+    # Nano Banana 2 ("flash"), Nano Banana Pro ("pro", "pro-2k"), etc.
     # rotation:
+    #   - "gemini-nano-banana-3"
     #   - "gemini-3.1-flash-image-preview"
     #   - "gemini-3-pro-image-preview-2k"
     #   - "gpt-image-1.5-high-fidelity"
-    #   - "gemini-3-pro-image-preview"
     temperature: 0.7
     top_p: 0.95
     top_k: 40
@@ -37,7 +39,7 @@ processing:
 # Google Cloud / Vertex AI (Gemini Enterprise Agent Platform)
 # Configure this to use your Google Cloud project and $300 free trial credits.
 google_cloud:
-  use_vertexai: false           # Set to true to route inference to Vertex AI instead of AI Studio
+  use_vertexai: null            # null = follow env vars (AI Studio default); true/false forces Vertex AI or AI Studio
   project: null                 # Your Google Cloud Project ID (e.g. "my-project-123" or set GOOGLE_CLOUD_PROJECT)
   location: "us-central1"       # Google Cloud region (or set GOOGLE_CLOUD_LOCATION)
   credentials: null             # Optional path to service account key JSON (or set GOOGLE_APPLICATION_CREDENTIALS)

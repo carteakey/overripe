@@ -48,6 +48,19 @@ class TestStyles(unittest.TestCase):
         self.assertEqual(styles.scene_prompt(s), s.image)
         self.assertEqual(styles.scene_prompt(s, "a red bike"), f"The scene contains: a red bike. {s.image}")
 
+    def test_director_prompt_is_style_neutral(self):
+        import inspect
+        from overripe.video import director
+        self.assertNotIn("Ghibli", inspect.getsource(director.get_video_script))
+
+    def test_ghibli_full_preset_repaints_background_while_keeping_ghibli_homage(self):
+        homage = styles.resolve("ghibli-homage")
+        full = styles.resolve("ghibli-full")
+        self.assertEqual(homage.slug, "ghibli-homage")
+        self.assertEqual(full.slug, "ghibli-full")
+        self.assertIn("entire background", full.image.lower())
+        self.assertIn("watercolor and gouache", full.image.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

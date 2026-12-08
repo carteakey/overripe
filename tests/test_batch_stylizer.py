@@ -17,9 +17,10 @@ from overripe.core.batch import (
     poll_batch_job,
     process_batch_results,
     save_registry,
+    submit_stylize_batch,
     _frame_to_request,
 )
-from overripe.core.models import QuotaExceededError
+from overripe.core.models import QuotaExceededError, UsageMetrics
 
 
 def _fake_job(state: str, file_name: str = "files/result-123", name: str = "batches/abc"):
@@ -86,6 +87,44 @@ class TestJSONLSerialization(unittest.TestCase):
             self.assertEqual(req["request"]["generation_config"]["temperature"], 0.5)
         finally:
             os.unlink(frame_path)
+
+    def test_frame_to_request_preserves_png_and_transcodes_bmp(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as d:
+            png_path = os.path.join(d, "a.png")
+            bmp_path = os.path.join(d, "b.bmp")
+            Image.new("RGB", (4, 4), "red").save(png_path, format="PNG")
+            Image.new("RGB", (4, 4), "blue").save(bmp_path, format="BMP")
+
+            png_req = _frame_to_request({"key": "k1", "frame_path": png_path, "prompt": "p"}, 0.7, 0.95, 40)
+            bmp_req = _frame_to_request({"key": "k2", "frame_path": bmp_path, "prompt": "p"}, 0.7, 0.95, 40, image_size="2K")
+
+            self.assertEqual(png_req["request"]["contents"][0]["parts"][1]["inlineData"]["mimeType"], "image/png")
+            bmp_inline = bmp_req["request"]["contents"][0]["parts"][1]["inlineData"]
+            self.assertEqual(bmp_inline["mimeType"], "image/png")
+            self.assertTrue(base64.b64decode(bmp_inline["data"]).startswith(b"\x89PNG"))
+            self.assertEqual(bmp_req["request"]["generation_config"]["imageConfig"], {"imageSize": "2K"})
+
+    def test_submit_maps_pro_2k_to_real_api_model_and_2k_config(self):
+        with tempfile.TemporaryDirectory() as d:
+            img_path = os.path.join(d, "f.png")
+            with open(img_path, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\nfake")
+            client = MagicMock()
+            client.files.upload.return_value.name = "files/in"
+            client.batches.create.return_value.name = "batches/1"
+
+            submit_stylize_batch(
+                client,
+                [{"key": "frame_000000", "frame_path": img_path, "prompt": "p"}],
+                model_id="gemini-3-pro-image-preview-2k",
+                session_dir=d,
+            )
+            self.assertEqual(client.batches.create.call_args.kwargs["model"], "gemini-3-pro-image-preview")
+            with open(os.path.join(d, "batch_input.jsonl"), encoding="utf-8") as f:
+                line = json.loads(f.readline())
+            self.assertEqual(line["request"]["generation_config"]["imageConfig"], {"imageSize": "2K"})
 
 
 class TestGetOrSubmitJob(unittest.TestCase):
@@ -227,6 +266,51 @@ class TestProcessResults(unittest.TestCase):
             cache_files = os.listdir(cache_dir)
             self.assertEqual(len(cache_files), 1)
             self.assertTrue(cache_files[0].endswith("_flash.png"))
+
+    def test_skips_thought_images_and_records_batch_usage(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            frame_path = os.path.join(workdir, "f1.jpg")
+            self._write_png(frame_path)
+            stylize_items = [{
+                "key": "frame_000001",
+                "frame_path": frame_path,
+                "original_frame_index": 1,
+                "prompt": "stylize",
+            }]
+            thought_bytes = b"\x89PNG\r\n\x1a\nthought-draft"
+            final_bytes = b"\x89PNG\r\n\x1a\nfinal-render"
+            result_line = json.dumps({
+                "key": "frame_000001",
+                "response": {
+                    "usageMetadata": {
+                        "promptTokenCount": 300,
+                        "candidatesTokenCount": 150,
+                        "thoughtsTokenCount": 50,
+                    },
+                    "candidates": [{
+                        "content": {"parts": [
+                            {"thought": True, "inlineData": {"mimeType": "image/png", "data": base64.b64encode(thought_bytes).decode()}},
+                            {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(final_bytes).decode()}},
+                        ]},
+                    }],
+                },
+            })
+            client = MagicMock()
+            client.files.download.return_value = (result_line + "\n").encode("utf-8")
+            job = _fake_job("JOB_STATE_SUCCEEDED", file_name="files/result-xyz")
+            metrics = UsageMetrics()
+            output_dir = os.path.join(workdir, "out")
+            cache_dir = os.path.join(workdir, "cache")
+
+            results = process_batch_results(
+                client, job, stylize_items, output_dir, cache_dir,
+                model_id="gemini-3-pro-image-preview", metrics=metrics,
+            )
+            self.assertEqual(len(results), 1)
+            with open(results[0]["path"], "rb") as f:
+                self.assertEqual(f.read(), final_bytes)
+            self.assertEqual(metrics.total_input_tokens, 300)
+            self.assertEqual(metrics.total_output_tokens, 200)
 
     def test_raises_if_job_has_no_dest_file(self):
         with tempfile.TemporaryDirectory() as workdir:

@@ -28,6 +28,17 @@ CACHE_BASE = os.path.join("data", "cache")
 OUTPUT_BASE = os.path.join("data", "output")
 
 
+def resolve_cache_base() -> str:
+    """Resolve the cache root: OVERRIPE_CACHE_DIR, else ./data/cache inside a repo checkout, else ~/.cache/overripe."""
+    env_dir = os.getenv("OVERRIPE_CACHE_DIR")
+    if env_dir:
+        return os.path.expanduser(env_dir)
+    if os.path.isdir("data") or os.path.isfile("config.yaml"):
+        return CACHE_BASE
+    xdg_cache = os.getenv("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(xdg_cache, "overripe")
+
+
 def get_slug(path: str) -> str:
     """A filename-safe slug from a file or folder name."""
     name = os.path.basename(os.path.normpath(path)).split(".")[0]
@@ -40,26 +51,37 @@ def setup_logging(verbose: bool) -> None:
 
 
 def add_common_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--config", default="config.yaml", help="Path to config file.")
-    parser.add_argument("--session_id", default=None, help="Session ID to resume, or to name the output folder.")
+    parser.add_argument("--config", default=None, help="Path to config file (default: config.yaml if present).")
+    parser.add_argument("--session-id", "--session_id", dest="session_id", default=None,
+                        help="Session ID to resume, or to name the output folder.")
     parser.add_argument("--verbose", action="store_true", help="Enable verbose debug logging.")
 
     s = parser.add_argument_group("style")
     s.add_argument("--style", default=None, help=f"A preset: {', '.join(sorted(styles.PRESETS))} (default {styles.DEFAULT}).")
     s.add_argument("--style-text", dest="style_text", default=None, help="Your own style, in words.")
     s.add_argument("--style-file", dest="style_file", default=None, help="Your own style, from a text file.")
+    s.add_argument("--describe", dest="describe", action="store_true", default=None,
+                   help="Generate a one-line scene description per photo/scene (default).")
+    s.add_argument("--no-describe", "--no_describe", dest="describe", action="store_false",
+                   help="Skip Flash-Lite scene descriptions before stylizing.")
 
     m = parser.add_argument_group("models")
-    m.add_argument("--stylizer_model", default=None, help="Single stylizer model or alias: flash, pro, pro-2k.")
-    m.add_argument("--stylizer_models", default=None, help="Comma-separated rotation. Example: flash,pro-2k,pro")
+    m.add_argument("--stylizer-model", "--stylizer_model", dest="stylizer_model", default=None,
+                   help="Single stylizer model or alias: nano-banana-3 (nb3, nb3-2k, nb3-4k), flash, pro, pro-2k.")
+    m.add_argument("--stylizer-models", "--stylizer_models", dest="stylizer_models", default=None,
+                   help="Comma-separated rotation. Example: nano-banana-3,flash,pro-2k")
     m.add_argument("--temperature", type=float, help="Temperature for the stylizer model.")
-    m.add_argument("--top_p", type=float, help="Top_p for the stylizer model.")
-    m.add_argument("--top_k", type=int, help="Top_k for the stylizer model.")
+    m.add_argument("--top-p", "--top_p", dest="top_p", type=float, help="Top_p for the stylizer model.")
+    m.add_argument("--top-k", "--top_k", dest="top_k", type=int, help="Top_k for the stylizer model.")
     m.add_argument("--batch", action="store_true", help="Restyle through the Gemini Batch API (50%% cost, async, 24h SLO).")
 
     g = parser.add_argument_group("backend (Google AI Studio by default)")
-    g.add_argument("--vertexai", "--use_vertex", "--enterprise", dest="vertexai", action="store_true", default=None,
+    g.add_argument("--vertexai", "--use-vertex", "--use_vertex", "--enterprise", dest="vertexai", action="store_true", default=None,
                    help="Use Google Cloud Vertex AI instead of Google AI Studio.")
+    g.add_argument("--aistudio", "--ai-studio", dest="vertexai", action="store_false",
+                   help="Force Google AI Studio (Gemini Developer API) even if Vertex AI is configured.")
+    g.add_argument("--api-key", "--api_key", dest="api_key", default=None,
+                   help="Direct Google AI Studio API key (overrides GEMINI_API_KEY / GOOGLE_API_KEY).")
     g.add_argument("--project", default=None, help="Google Cloud project ID (Vertex AI).")
     g.add_argument("--location", default=None, help="Google Cloud region (default: us-central1).")
     g.add_argument("--credentials", default=None, help="Path to a service account JSON key.")
@@ -73,7 +95,7 @@ class Setup:
     model_tier: str
     style: styles.Style
     metrics: UsageMetrics
-    cache_dir: str          # data/cache/stylized/<style slug>
+    cache_dir: str          # <cache_base>/stylized/<style slug>
     temperature: float
     top_p: float
     top_k: int
@@ -81,12 +103,14 @@ class Setup:
     batch_poll_interval: int
     batch_max_wait_hours: float
     max_workers: int
+    describe: bool = True
 
 
 def setup(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Setup:
     """Config, keys, client, models and style from the parsed flags. Exits with a message when something is missing."""
     setup_logging(args.verbose)
-    config = load_config(args.config)
+    config_path = args.config or "config.yaml"
+    config = load_config(config_path, warn_missing=args.config is not None)
     proc = config.get("processing", {})
     stylizer_cfg = config.get("models", {}).get("stylizer", {})
 
@@ -98,7 +122,7 @@ def setup(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Setup:
     load_dotenv()
     try:
         client = get_genai_client(use_vertexai=args.vertexai, project=args.project, location=args.location,
-                                  credentials_path=args.credentials, config=config)
+                                  credentials_path=args.credentials, api_key=args.api_key, config=config)
     except Exception as e:
         sys.exit(f"Authentication / client initialization failed: {e}")
 
@@ -124,7 +148,7 @@ def setup(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Setup:
     backend = (f"Google Cloud Vertex AI (Project: {getattr(api, 'project', 'default')})"
                if getattr(api, "vertexai", False) else "Google AI Studio")
     model_tier = rotation_signature(model_ids)
-    cache_dir = os.path.join(CACHE_BASE, "stylized", style.slug)
+    cache_dir = os.path.join(resolve_cache_base(), "stylized", style.slug)
     os.makedirs(cache_dir, exist_ok=True)
     return Setup(
         config=config, client=client, model_ids=model_ids, model_tier=model_tier, style=style,
@@ -137,6 +161,7 @@ def setup(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Setup:
         batch_poll_interval=int(proc.get("batch_poll_interval", 30)),
         batch_max_wait_hours=float(proc.get("batch_max_wait_hours", 24.0)),
         max_workers=proc.get("max_workers", 4),
+        describe=bool(pick(args.describe, proc.get("describe"), True)),
     )
 
 

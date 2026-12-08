@@ -1,6 +1,6 @@
 import hashlib
 import re
-from typing import Dict, Iterable, List
+from typing import Dict, Iterable, List, Optional, Tuple
 
 
 STYLIZER_ALIASES: Dict[str, str] = {
@@ -15,6 +15,18 @@ STYLIZER_ALIASES: Dict[str, str] = {
     "pro-2k": "gemini-3-pro-image-preview-2k",
     "nano-banana-pro-2k": "gemini-3-pro-image-preview-2k",
     "gemini-3-pro-image-preview-2k": "gemini-3-pro-image-preview-2k",
+    "nano-banana-3": "gemini-nano-banana-3",
+    "nb3": "gemini-nano-banana-3",
+    "gemini-nano-banana-3": "gemini-nano-banana-3",
+    "nano-banana-3-2k": "gemini-nano-banana-3-2k",
+    "nb3-2k": "gemini-nano-banana-3-2k",
+    "gemini-nano-banana-3-2k": "gemini-nano-banana-3-2k",
+    "nano-banana-3-4k": "gemini-nano-banana-3-4k",
+    "nb3-4k": "gemini-nano-banana-3-4k",
+    "gemini-nano-banana-3-4k": "gemini-nano-banana-3-4k",
+    "nano-banana-3-8k": "gemini-nano-banana-3-8k",
+    "nb3-8k": "gemini-nano-banana-3-8k",
+    "gemini-nano-banana-3-8k": "gemini-nano-banana-3-8k",
     "gpt-image-1.5": "gpt-image-1.5",
     "gpt-image-1.5-high-fidelity": "gpt-image-1.5",
     "chatgpt": "manual-chatgpt-images",
@@ -32,6 +44,18 @@ IMAGE_GRID_ALIASES: Dict[str, str] = {
     "nano-banana-pro": "gemini-3-pro-image-preview",
     "pro-image": "gemini-3-pro-image-preview",
     "gemini-3-pro-image-preview": "gemini-3-pro-image-preview",
+    "nano-banana-3": "gemini-nano-banana-3",
+    "nb3": "gemini-nano-banana-3",
+    "gemini-nano-banana-3": "gemini-nano-banana-3",
+    "nano-banana-3-2k": "gemini-nano-banana-3-2k",
+    "nb3-2k": "gemini-nano-banana-3-2k",
+    "gemini-nano-banana-3-2k": "gemini-nano-banana-3-2k",
+    "nano-banana-3-4k": "gemini-nano-banana-3-4k",
+    "nb3-4k": "gemini-nano-banana-3-4k",
+    "gemini-nano-banana-3-4k": "gemini-nano-banana-3-4k",
+    "nano-banana-3-8k": "gemini-nano-banana-3-8k",
+    "nb3-8k": "gemini-nano-banana-3-8k",
+    "gemini-nano-banana-3-8k": "gemini-nano-banana-3-8k",
     "imagen-4-fast": "imagen-4.0-fast-generate-001",
     "imagen-fast": "imagen-4.0-fast-generate-001",
     "imagen-4.0-fast-generate-001": "imagen-4.0-fast-generate-001",
@@ -80,6 +104,7 @@ def normalize_image_grid_models(values: Iterable[str]) -> List[str]:
                 models.append(normalize_image_grid_model(part))
     if not models:
         models = [
+            IMAGE_GRID_ALIASES["nano-banana-3"],
             IMAGE_GRID_ALIASES["nano-banana-pro"],
             IMAGE_GRID_ALIASES["nano-banana-2"],
             IMAGE_GRID_ALIASES["imagen-4-fast"],
@@ -98,6 +123,14 @@ def model_cache_slug(model_id: str) -> str:
         return "pro"
     if model_id == "gemini-3-pro-image-preview-2k":
         return "pro_2k"
+    if model_id == "gemini-nano-banana-3":
+        return "nano_banana_3"
+    if model_id == "gemini-nano-banana-3-2k":
+        return "nano_banana_3_2k"
+    if model_id == "gemini-nano-banana-3-4k":
+        return "nano_banana_3_4k"
+    if model_id == "gemini-nano-banana-3-8k":
+        return "nano_banana_3_8k"
     if model_id == "gpt-image-1.5":
         return "gpt_image_1_5_high"
     if model_id == "manual-chatgpt-images":
@@ -120,6 +153,14 @@ def model_label(model_id: str) -> str:
         return "PRO"
     if model_id == "gemini-3-pro-image-preview-2k":
         return "PRO-2K"
+    if model_id == "gemini-nano-banana-3":
+        return "NANO-BANANA-3"
+    if model_id == "gemini-nano-banana-3-2k":
+        return "NANO-BANANA-3-2K"
+    if model_id == "gemini-nano-banana-3-4k":
+        return "NANO-BANANA-3-4K"
+    if model_id == "gemini-nano-banana-3-8k":
+        return "NANO-BANANA-3-8K"
     if model_id == "gpt-image-1.5":
         return "GPT-IMAGE-1.5-HIGH"
     if model_id == "manual-chatgpt-images":
@@ -143,6 +184,19 @@ def model_provider(model_id: str) -> str:
     if model_id.startswith("manual-"):
         return "manual"
     return "unknown"
+
+
+def api_model_and_image_size(model_id: str) -> Tuple[str, Optional[str]]:
+    """Map synthetic catalog variants (e.g. pro-2k, nano-banana-3-2k) to the real provider model ID and image size."""
+    if model_id == "gemini-3-pro-image-preview-2k":
+        return "gemini-3-pro-image-preview", "2K"
+    if model_id == "gemini-nano-banana-3-2k":
+        return "gemini-nano-banana-3", "2K"
+    if model_id == "gemini-nano-banana-3-4k":
+        return "gemini-nano-banana-3", "4K"
+    if model_id == "gemini-nano-banana-3-8k":
+        return "gemini-nano-banana-3", "8K"
+    return model_id, None
 
 
 def rotation_signature(model_ids: List[str]) -> str:

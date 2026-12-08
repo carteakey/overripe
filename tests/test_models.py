@@ -156,6 +156,22 @@ class TestUsageMetrics(unittest.TestCase):
         rendered = str(m)
         self.assertIn("Backend                : Google Cloud Vertex AI (Project: test-proj)", rendered)
 
+    def test_images_by_model_displayed_even_without_tokens(self):
+        m = UsageMetrics(model_tier="flash")
+        m.add_image("gemini-3.1-flash-image-preview", is_batch=True)
+        rendered = str(m)
+        self.assertIn("Images by model:", rendered)
+        self.assertIn("gemini-3.1-flash-image-preview [batch 50%]: 1", rendered)
+
+    def test_nano_banana_3_variants_and_batch_pricing(self):
+        m = UsageMetrics(model_tier="nano_banana_3")
+        m.add_usage(_Resp(prompt=1000, candidates=200), "gemini-nano-banana-3")
+        m.add_image("gemini-nano-banana-3")
+        m.add_image("gemini-nano-banana-3-2k", is_batch=True)
+        # tokens: 1000*1.50/1M + 200*7.50/1M = 0.0015 + 0.0015 = 0.003
+        # images: 0.0336 + 0.5*0.0504 = 0.0336 + 0.0252 = 0.0588
+        self.assertAlmostEqual(m._compute_cost(), 0.003 + 0.0588, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

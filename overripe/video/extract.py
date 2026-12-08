@@ -7,6 +7,7 @@ from typing import Tuple, List
 from scenedetect import detect, ContentDetector
 from tqdm import tqdm
 
+from overripe.core.config import atomic_write_json
 from overripe.core.models import Scene, FrameInfo
 from overripe.core.inputs import SUPPORTED_PHOTO_EXTENSIONS, get_photos_from_directory  # noqa: F401  (re-exported)
 
@@ -158,8 +159,7 @@ def extract_scenes_from_video(video_path: str, output_dir: str, motion_threshold
     logging.info(f"Extracted {saved_count} frames across {len(scenes)} scenes.")
     
     # Save metadata
-    with open(scenes_file, "w") as f:
-        json.dump({"fps": fps, "scenes": scenes}, f, indent=2)
+    atomic_write_json(scenes_file, {"fps": fps, "scenes": scenes})
         
     return scenes, fps
 
@@ -243,8 +243,7 @@ def extract_frames_from_script(video_path: str, output_dir: str, script: list) -
     
     # Save metadata
     scenes_file = os.path.join(output_dir, "scenes.json")
-    with open(scenes_file, "w") as f:
-        json.dump({"fps": fps, "scenes": scenes}, f, indent=2)
+    atomic_write_json(scenes_file, {"fps": fps, "scenes": scenes})
 
     return scenes, fps
 

@@ -419,7 +419,7 @@ def build_sequence_trailer(
     mux_cmd.extend([
         "-i", str(video_only),
         "-ss", f"{audio_start:.6f}", "-t", f"{total_duration:.6f}", "-i", audio_source,
-        "-map", "0:v:0", "-map", "1:a:0",
+        "-map", "0:v:0", "-map", "1:a:0?",
         "-t", f"{total_duration:.6f}",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
         "-c:a", "aac",

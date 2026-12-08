@@ -52,7 +52,8 @@ PRESETS = {
         "texture showing through. " + FAITHFUL,
         "A quiet, cinematic video in a loose watercolor style: transparent washes, soft edges. " + DEFAULT_VIDEO,
     ),
-    # The project's original look, kept word for word as an example of a fuller style prompt.
+    # The project's original look, kept word for word: restrained, character-forward
+    # (on Nano Banana 3 it stylizes subjects while keeping backgrounds grounded/semi-realistic).
     "ghibli-homage": Style(
         "ghibli-homage",
         "Modify this image into a Studio Ghibli homage. "
@@ -69,6 +70,22 @@ PRESETS = {
         "Lush, vibrant watercolor backgrounds, distinct clean character/object outlines, and soft, magical lighting. "
         "The camera slowly pans across the scene, retaining the exact structural composition of the frames. "
         "Gentle, ambient movement. Hand-drawn anime style reminiscent of classic 90s animation.",
+    ),
+    # Full-frame Studio Ghibli anime film still: warm, luminous hand-drawn 1990s Miyazaki style
+    # where both characters AND the entire background are richly illustrated in watercolor & gouache.
+    "ghibli-full": Style(
+        "ghibli-full",
+        "Transform this entire photo into a warm, luminous 1990s Studio Ghibli anime movie screenshot "
+        "(classic Miyazaki film aesthetic). "
+        "Both the people AND the entire background — walls, floors, furniture, wood, doors, wall art, "
+        "tableware, food, and lighting — must be fully illustrated as hand-drawn 2D animation: "
+        "charming hand-drawn anime characters with warm, natural glowing skin tones, expressive eyes, "
+        "clean hand-inked outlines, and faithful likenesses, paired with a lush, soft hand-painted "
+        "watercolor and gouache anime background with simplified drawn lines, visible painterly brushwork, "
+        "and cozy sunlit storybook atmosphere. "
+        "Do not hallucinate extra people or unrelated objects.",
+        "A warm, luminous 1990s Studio Ghibli 2D anime film scene where both characters and lush gouache-painted "
+        "backgrounds move seamlessly together with soft painterly light and gentle ambient motion. " + DEFAULT_VIDEO,
     ),
 }
 DEFAULT = "painterly"

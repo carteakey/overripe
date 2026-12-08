@@ -13,6 +13,7 @@ import shutil
 from typing import Dict, List
 
 from overripe.core.catalog import model_cache_slug
+from overripe.core.config import atomic_write_json
 from overripe.core.models import FrameInfo
 from overripe.core.stylize import get_file_hash
 
@@ -46,8 +47,7 @@ def _save_manifest(session_dir: str, items_by_index: Dict[str, Dict]) -> None:
     os.makedirs(os.path.join(manual_dir, "uploads"), exist_ok=True)
     path = os.path.join(manual_dir, MANIFEST_FILENAME)
     payload = {"model_id": MANUAL_MODEL_ID, "items": list(items_by_index.values())}
-    with open(path, "w") as f:
-        json.dump(payload, f, indent=2)
+    atomic_write_json(path, payload)
 
 
 def _write_readme(session_dir: str, items: List[Dict]) -> None:

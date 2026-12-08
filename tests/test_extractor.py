@@ -1,25 +1,17 @@
 import os
+import shutil
+import tempfile
 import unittest
 from unittest.mock import patch, MagicMock
 import numpy as np
 import cv2
-import sys
-
-# Add src to path
 
 from overripe.video.extract import extract_scenes_from_video, get_photos_from_directory
 
 class TestExtractor(unittest.TestCase):
     def setUp(self):
-        self.output_dir = "tests/test_output"
-        if not os.path.exists(self.output_dir):
-            os.makedirs(self.output_dir)
-
-    def tearDown(self):
-        # Cleanup test output
-        if os.path.exists(self.output_dir):
-            import shutil
-            shutil.rmtree(self.output_dir)
+        self.output_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.output_dir, True)
 
     @patch("cv2.VideoCapture")
     @patch("overripe.video.extract.detect")
@@ -99,7 +91,7 @@ class TestExtractor(unittest.TestCase):
         self.assertGreater(len(resize_calls), 0)
 
     def test_photo_directory_includes_heic_stills_and_excludes_mov(self):
-        for name in ["a.HEIC", "b.heif", "c.JPG", "d.mov"]:
+        for name in ["a.HEIC", "b.heif", "c.JPG", "e.Jpg", "d.mov"]:
             with open(os.path.join(self.output_dir, name), "wb") as f:
                 f.write(b"test")
 
@@ -107,7 +99,7 @@ class TestExtractor(unittest.TestCase):
         paths = [os.path.basename(scene["frames"][0]["path"]) for scene in scenes]
 
         self.assertEqual(fps, 1.0)
-        self.assertEqual(paths, ["a.HEIC", "b.heif", "c.JPG"])
+        self.assertEqual(paths, ["a.HEIC", "b.heif", "c.JPG", "e.Jpg"])
 
 if __name__ == "__main__":
     unittest.main()

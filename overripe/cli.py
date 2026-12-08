@@ -14,6 +14,8 @@
 import importlib
 import sys
 
+from overripe import __version__
+
 WORKFLOWS = {
     "images": "overripe.workflows.images",
     "batch submit": "overripe.workflows.batch_submit",
@@ -31,9 +33,20 @@ def main(argv=None):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__.strip())
         return 0
+    if argv[0] in ("-V", "--version"):
+        print(f"overripe {__version__}")
+        return 0
     name, rest = argv[0], argv[1:]
-    if name == "batch" and rest and rest[0] in ("submit", "pull"):
-        name, rest = f"batch {rest[0]}", rest[1:]
+    if name == "batch":
+        if not rest or rest[0] in ("-h", "--help", "help"):
+            print(
+                "usage: overripe batch <submit|pull> [options]\n\n"
+                "  batch submit    send a folder of images to the Gemini Batch API and return at once (half price)\n"
+                "  batch pull      collect a submitted batch's results"
+            )
+            return 0
+        if rest[0] in ("submit", "pull"):
+            name, rest = f"batch {rest[0]}", rest[1:]
     if name not in WORKFLOWS:
         sys.exit(f"unknown workflow {name!r}\n\n{__doc__.strip()}")
     try:

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import logging
 import os
@@ -22,9 +23,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from google import genai
 from google.genai import types
+from PIL import Image
 
-from overripe.core.models import FrameInfo, QuotaExceededError
-from overripe.core.catalog import model_cache_slug
+from overripe.core.config import atomic_write_json
+from overripe.core.models import FrameInfo, QuotaExceededError, UsageMetrics
+from overripe.core.catalog import api_model_and_image_size, model_cache_slug
 
 REGISTRY_FILENAME = "batch_jobs.json"
 
@@ -58,10 +61,7 @@ def load_registry(session_dir: str) -> Dict[str, Dict[str, Any]]:
 
 
 def save_registry(session_dir: str, registry: Dict[str, Dict[str, Any]]) -> None:
-    path = _registry_path(session_dir)
-    os.makedirs(session_dir, exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(registry, f, indent=2)
+    atomic_write_json(_registry_path(session_dir), registry)
 
 
 def compute_batch_key(model_id: str, stylize_items: List[Dict]) -> str:
@@ -80,12 +80,54 @@ def compute_batch_key(model_id: str, stylize_items: List[Dict]) -> str:
 # JSONL serialization
 # ---------------------------------------------------------------------------
 
-def _frame_to_request(item: Dict, temperature: float, top_p: float, top_k: int) -> Dict:
+_DIRECT_MIME_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+
+
+def _encode_frame_inline(frame_path: str) -> Tuple[str, str]:
+    """Return (mime_type, base64_data) for a source image, transcoding formats Gemini cannot read inline."""
+    ext = os.path.splitext(frame_path)[1].lower()
+    mime = _DIRECT_MIME_TYPES.get(ext)
+    if mime is not None:
+        with open(frame_path, "rb") as f:
+            return mime, base64.b64encode(f.read()).decode("ascii")
+
+    if ext in (".heic", ".heif"):
+        try:
+            from pillow_heif import register_heif_opener
+            register_heif_opener()
+        except ImportError as e:
+            raise RuntimeError("HEIC input requires the `pillow-heif` package.") from e
+
+    with Image.open(frame_path) as img:
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+    return "image/png", base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _frame_to_request(
+    item: Dict,
+    temperature: float,
+    top_p: float,
+    top_k: int,
+    image_size: Optional[str] = None,
+) -> Dict:
     """Build one JSONL line for a single stylization request."""
-    with open(item["frame_path"], "rb") as f:
-        image_b64 = base64.b64encode(f.read()).decode("ascii")
+    mime_type, image_b64 = _encode_frame_inline(item["frame_path"])
     # Per the Batch API image-gen example, image generation requires
     # responseModalities=["TEXT", "IMAGE"].
+    gen_cfg: Dict[str, Any] = {
+        "temperature": temperature,
+        "top_p": top_p,
+        "top_k": top_k,
+        "responseModalities": ["TEXT", "IMAGE"],
+    }
+    if image_size:
+        gen_cfg["imageConfig"] = {"imageSize": image_size}
     return {
         "key": item["key"],
         "request": {
@@ -93,28 +135,29 @@ def _frame_to_request(item: Dict, temperature: float, top_p: float, top_k: int) 
                 {
                     "parts": [
                         {"text": item["prompt"]},
-                        {"inlineData": {"mimeType": "image/jpeg", "data": image_b64}},
+                        {"inlineData": {"mimeType": mime_type, "data": image_b64}},
                     ],
                     "role": "user",
                 }
             ],
-            "generation_config": {
-                "temperature": temperature,
-                "top_p": top_p,
-                "top_k": top_k,
-                "responseModalities": ["TEXT", "IMAGE"],
-            },
+            "generation_config": gen_cfg,
         },
     }
 
 
-def _write_jsonl(stylize_items: List[Dict], temperature: float, top_p: float, top_k: int,
-                 out_path: str) -> int:
+def _write_jsonl(
+    stylize_items: List[Dict],
+    temperature: float,
+    top_p: float,
+    top_k: int,
+    out_path: str,
+    image_size: Optional[str] = None,
+) -> int:
     """Write the batch input JSONL. Returns number of requests written."""
     n = 0
-    with open(out_path, "w") as f:
+    with open(out_path, "w", encoding="utf-8") as f:
         for item in stylize_items:
-            f.write(json.dumps(_frame_to_request(item, temperature, top_p, top_k)) + "\n")
+            f.write(json.dumps(_frame_to_request(item, temperature, top_p, top_k, image_size=image_size)) + "\n")
             n += 1
     return n
 
@@ -139,8 +182,9 @@ def submit_stylize_batch(
     per the Google doc — inline is capped at 20MB and 10 images saturate that).
     """
     os.makedirs(session_dir, exist_ok=True)
+    api_model, image_size = api_model_and_image_size(model_id)
     jsonl_path = os.path.join(session_dir, "batch_input.jsonl")
-    n = _write_jsonl(stylize_items, temperature, top_p, top_k, jsonl_path)
+    n = _write_jsonl(stylize_items, temperature, top_p, top_k, jsonl_path, image_size=image_size)
     logging.info(f"Batch: wrote {n} requests to {jsonl_path}")
 
     uploaded = client.files.upload(
@@ -153,11 +197,11 @@ def submit_stylize_batch(
     logging.info(f"Batch: uploaded input file {uploaded.name}")
 
     job = client.batches.create(
-        model=model_id,
+        model=api_model,
         src=uploaded.name,
         config={"display_name": display_name or f"overripe-batch-{int(time.time())}"},
     )
-    logging.info(f"Batch: created job {job.name} (model={model_id})")
+    logging.info(f"Batch: created job {job.name} (model={api_model})")
     return job.name
 
 
@@ -279,6 +323,7 @@ def process_batch_results(
     output_dir: str,
     cache_dir: str,
     model_id: str,
+    metrics: Optional[UsageMetrics] = None,
 ) -> List[FrameInfo]:
     """Download the batch result file, parse each response, write images to
     `output_dir/stylized_{index:06d}.png` and to the content-addressable cache
@@ -328,6 +373,8 @@ def process_batch_results(
             continue
 
         response = rec.get("response") or {}
+        if metrics is not None:
+            metrics.add_usage(response, model_id, is_batch=True)
         candidates = response.get("candidates") or []
         if not candidates:
             logging.warning(f"Batch: no candidates in response for {key}")
@@ -336,6 +383,8 @@ def process_batch_results(
 
         img_bytes = None
         for part in parts:
+            if part.get("thought"):
+                continue
             img_bytes = _decode_inline_image(part)
             if img_bytes:
                 break
@@ -378,6 +427,7 @@ def run_stylize_batch(
     top_k: int = 40,
     poll_interval: int = 30,
     max_wait_hours: float = 24.0,
+    metrics: Optional[UsageMetrics] = None,
 ) -> List[FrameInfo]:
     """End-to-end: submit-or-resume → poll → process. main.py calls this once
     per stylizer model per run."""
@@ -389,5 +439,5 @@ def run_stylize_batch(
         poll_interval=poll_interval, max_wait_hours=max_wait_hours,
     )
     return process_batch_results(
-        client, job, stylize_items, output_dir, cache_dir, model_id,
+        client, job, stylize_items, output_dir, cache_dir, model_id, metrics=metrics,
     )

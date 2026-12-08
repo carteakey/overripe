@@ -13,15 +13,25 @@ from overripe.core import styles
 
 DEFAULT_VIDEO_PROMPT = styles.PRESETS[styles.DEFAULT].video
 
-def generate_scene_video(stylized_frames: List[FrameInfo], output_path: str, duration_seconds: str = "4", scene_description: str = "", metrics: UsageMetrics = None, client: Optional[genai.Client] = None, video_prompt: str = DEFAULT_VIDEO_PROMPT):
+def generate_scene_video(
+    stylized_frames: List[FrameInfo],
+    output_path: str,
+    duration_seconds: str = "4",
+    scene_description: str = "",
+    metrics: UsageMetrics = None,
+    client: Optional[genai.Client] = None,
+    video_prompt: str = DEFAULT_VIDEO_PROMPT,
+    model_id: str = "veo-3.1-fast-generate-preview",
+    person_generation: str = "allow_adult",
+):
     """
-    Uses Veo 3.1 to generate a video for a specific scene.
+    Uses Veo to generate a video for a specific scene.
     Uses all available stylized frames as mental context via the prompt to ensure consistency.
     """
     if client is None:
         client = get_genai_client()
     
-    logging.info(f"Generating Veo 3.1 video for scene ({len(stylized_frames)} frames) -> {output_path} (Duration: {duration_seconds}s)")
+    logging.info(f"Generating Veo video ({model_id}) for scene ({len(stylized_frames)} frames) -> {output_path} (Duration: {duration_seconds}s)")
     
     if not stylized_frames:
         logging.warning("No frames provided for Veo generation.")
@@ -41,7 +51,6 @@ def generate_scene_video(stylized_frames: List[FrameInfo], output_path: str, dur
     context_prefix = f"Video of: {scene_description}.{flow_desc} " if scene_description else ""
     full_video_prompt = f"{context_prefix}{video_prompt}"
 
-    model_id = "veo-3.1-fast-generate-preview"
     veo_seconds = int(float(duration_seconds))
 
     kwargs = {
@@ -52,7 +61,8 @@ def generate_scene_video(stylized_frames: List[FrameInfo], output_path: str, dur
 
     config_kwargs = {}
     config_kwargs["duration_seconds"] = veo_seconds
-    config_kwargs["person_generation"] = "allow_adult"
+    if person_generation:
+        config_kwargs["person_generation"] = person_generation
     
     if len(stylized_frames) >= 2:
         # Use simple interpolation between first and last frame of the scene

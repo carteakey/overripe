@@ -25,6 +25,7 @@ from google import genai
 from google.genai import types
 from PIL import Image
 
+from overripe.core.cache import FrameCache, atomic_write_bytes, get_file_hash
 from overripe.core.config import atomic_write_json
 from overripe.core.models import FrameInfo, QuotaExceededError, UsageMetrics
 from overripe.core.catalog import api_model_and_image_size, model_cache_slug
@@ -65,13 +66,9 @@ def save_registry(session_dir: str, registry: Dict[str, Dict[str, Any]]) -> None
 
 
 def _file_content_hash(frame_path: str) -> str:
-    """MD5 of file bytes (same digest as stylize.get_file_hash), or '' if unreadable."""
+    """MD5 of file bytes (the FrameCache digest), or '' if unreadable."""
     try:
-        hasher = hashlib.md5()
-        with open(frame_path, "rb") as f:
-            for chunk in iter(lambda: f.read(4096), b""):
-                hasher.update(chunk)
-        return hasher.hexdigest()
+        return get_file_hash(frame_path)
     except OSError:
         return ""
 
@@ -357,16 +354,13 @@ def process_batch_results(
     metrics: Optional[UsageMetrics] = None,
 ) -> List[FrameInfo]:
     """Download the batch result file, parse each response, write images to
-    `output_dir/stylized_{index:06d}.png` and to the content-addressable cache
-    at `cache_dir/{frame_hash}_{model_slug}.png` (same naming as the sync
-    stylizer so reruns can hit the cache).
+    `output_dir/stylized_{index:06d}.png` and to the content-addressable
+    FrameCache (same naming as the sync stylizer so reruns can hit the cache).
+    Both writes are atomic.
     """
-    from overripe.core.stylize import get_file_hash  # reuse to keep cache keys aligned
-
     os.makedirs(output_dir, exist_ok=True)
-    os.makedirs(cache_dir, exist_ok=True)
+    cache = FrameCache(cache_dir)
 
-    model_slug = model_cache_slug(model_id)
     by_key = {item["key"]: item for item in stylize_items}
 
     # Results are in a JSONL file; download and parse line-by-line.
@@ -426,14 +420,11 @@ def process_batch_results(
         orig_index = item["original_frame_index"]
         out_name = f"stylized_{orig_index:06d}.png"
         out_path = os.path.join(output_dir, out_name)
-        with open(out_path, "wb") as f:
-            f.write(img_bytes)
-
-        # Content-addressable cache (matches sync stylizer naming).
-        frame_hash = get_file_hash(item["frame_path"])
-        cache_path = os.path.join(cache_dir, f"{frame_hash}_{model_slug}.png")
-        with open(cache_path, "wb") as f:
-            f.write(img_bytes)
+        # Cache first, then the session output; both writes are atomic
+        # (temp file + os.replace via FrameCache), so neither can be left
+        # as a partial PNG by an interruption.
+        cache.put_bytes(item["frame_path"], model_id, img_bytes)
+        atomic_write_bytes(out_path, img_bytes)
 
         results.append({"path": out_path, "original_frame_index": orig_index})
 

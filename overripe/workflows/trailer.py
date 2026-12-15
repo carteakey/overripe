@@ -20,7 +20,7 @@ import subprocess
 import uuid
 
 from overripe.core.config import atomic_write_json, load_config, pick  # noqa: F401  (load_config kept importable from here)
-from overripe.core.run import stylize_scenes
+from overripe.core.run import style_prompt_hash, stylize_scenes
 from overripe.video.assemble import create_video_from_frames
 from overripe.video.director import get_video_script
 from overripe.video.extract import extract_frames_from_script, extract_scenes_from_video
@@ -124,7 +124,14 @@ def run(argv=None) -> None:
             scenes_file = os.path.join(frames_dir, "scenes.json")
 
             def save_scenes_progress():
-                atomic_write_json(scenes_file, {"fps": video_fps, "style": S.style.name, "scenes": scenes})
+                atomic_write_json(scenes_file, {
+                    "fps": video_fps,
+                    "style": S.style.name,
+                    "style_slug": S.style.slug,
+                    "style_prompt_hash": style_prompt_hash(S.style),
+                    "model_ids": list(S.model_ids),
+                    "scenes": scenes,
+                })
 
             stylize_scenes(
                 client, scenes, model_ids=S.model_ids, style=S.style, stylized_dir=stylized_dir, cache_dir=S.cache_dir,

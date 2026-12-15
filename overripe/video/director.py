@@ -6,6 +6,8 @@ import subprocess
 from google import genai
 from google.genai import types
 
+from overripe.core.catalog import DIRECTOR_MODEL
+from overripe.core.client import is_vertex_client
 from overripe.core.models import UsageMetrics
 
 def create_lowres_proxy(video_path: str, output_path: str):
@@ -30,7 +32,43 @@ def create_lowres_proxy(video_path: str, output_path: str):
         logging.warning(f"FFmpeg proxy creation failed: {e}. Using original file.")
         return video_path
 
-def get_video_script(client: genai.Client, video_path: str, session_dir: str, metrics: UsageMetrics = None) -> list:
+def build_director_prompt(style=None) -> str:
+    """
+    The Director prompt, adapted to the active restyle style when one is given.
+
+    `style` may be None (style-neutral prompt), a style name string, or a
+    styles.Style object; in the last two cases the prompt tells the Director
+    which look the trailer will use so it favors segments that showcase it.
+    With no style the prompt is the original style-neutral wording, unchanged.
+    """
+    style_name = None
+    if style is not None:
+        raw = getattr(style, "name", style)
+        style_name = str(raw).strip() or None
+    style_sentence = (
+        f"The trailer will use the '{style_name}' visual style; "
+        "favor segments that best showcase that look. "
+        if style_name else ""
+    )
+    return (
+        "You are an expert film editor and animation director. "
+        + style_sentence +
+        "Watch this video and generate a structured 'Director's Script' for a trailer. "
+        "Identify the most visually iconic and narratively important segments. "
+        "Return a JSON list of objects, each containing: "
+        " - start_time: float (seconds) "
+        " - end_time: float (seconds) "
+        " - type: string (one of 'dialogue', 'action', 'landscape', 'portrait', 'transition') "
+        " - description: string (brief 15-word visual description focusing on subjects and lighting) "
+        " - importance: integer (1-10, where 10 is critical for the trailer) "
+        "\nRules: "
+        "1. Capture dialogue segments accurately. "
+        "2. Ensure scenes are at least 1.5 seconds long. "
+        "3. Focus on clarity and visual beauty. "
+        "4. Output ONLY valid JSON."
+    )
+
+def get_video_script(client: genai.Client, video_path: str, session_dir: str, metrics: UsageMetrics = None, style=None, model: str = None) -> list:
     """
     Uploads the video to Gemini and generates a content-aware edit script.
     """
@@ -40,7 +78,7 @@ def get_video_script(client: genai.Client, video_path: str, session_dir: str, me
     # 1. Prepare video content for Gemini
     video_content = None
     video_file = None
-    if getattr(client._api_client, "vertexai", False):
+    if is_vertex_client(client):
         logging.info(f"Loading {proxy_path} as inline video for Vertex AI analysis...")
         with open(proxy_path, "rb") as f:
             video_bytes = f.read()
@@ -62,26 +100,12 @@ def get_video_script(client: genai.Client, video_path: str, session_dir: str, me
         video_content = video_file
 
     # 2. Ask the Director
-    prompt = (
-        "You are an expert film editor and animation director. "
-        "Watch this video and generate a structured 'Director's Script' for a trailer. "
-        "Identify the most visually iconic and narratively important segments. "
-        "Return a JSON list of objects, each containing: "
-        " - start_time: float (seconds) "
-        " - end_time: float (seconds) "
-        " - type: string (one of 'dialogue', 'action', 'landscape', 'portrait', 'transition') "
-        " - description: string (brief 15-word visual description focusing on subjects and lighting) "
-        " - importance: integer (1-10, where 10 is critical for the trailer) "
-        "\nRules: "
-        "1. Capture dialogue segments accurately. "
-        "2. Ensure scenes are at least 1.5 seconds long. "
-        "3. Focus on clarity and visual beauty. "
-        "4. Output ONLY valid JSON."
-    )
+    prompt = build_director_prompt(style)
 
     # Director runs once per video and drives what becomes the trailer, so
     # spend on a real video-understanding model rather than the cheapest tier.
-    director_model = "gemini-3.1-pro"
+    # The default comes from the catalog (shared with the grid judge).
+    director_model = model or DIRECTOR_MODEL
 
     logging.info(f"Requesting Edit Script from Gemini Director ({director_model})...")
     try:

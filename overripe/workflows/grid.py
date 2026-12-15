@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import html
 import json
 import logging
 import os
@@ -17,22 +18,25 @@ import yaml
 from dotenv import load_dotenv
 from google import genai
 from google.api_core import exceptions
-from google.genai import types
+from google.genai import errors, types
 from overripe.core.client import get_genai_client
 from PIL import Image
 
 from overripe.core.catalog import (
+    JUDGE_MODEL,
     api_model_and_image_size,
     model_cache_slug,
     model_label,
+    model_spec,
     normalize_image_grid_models,
 )
-from overripe.core.models import IMAGE_OUTPUT_PRICE, TOKEN_RATES, UsageMetrics
+from overripe.core.models import UsageMetrics
 
 
 DEFAULT_PROMPT_LIBRARY = "prompts/image_grid.yaml"
 DEFAULT_OUTPUT_ROOT = "data/output/image_grid"
-JUDGE_MODEL = "gemini-3.1-pro-preview"
+# JUDGE_MODEL comes from the catalog (single source of truth, shared with the
+# video director); it stays importable from this module for existing callers.
 MANUAL_MODEL_ID = "manual-chatgpt-images"
 
 
@@ -54,6 +58,16 @@ def setup_logging(verbose: bool) -> None:
         level=level,
         format="%(asctime)s [%(levelname)s] %(message)s",
         datefmt="%H:%M:%S",
+    )
+
+
+def _is_rate_limit_error(e: BaseException) -> bool:
+    """429s arrive as google.api_core ResourceExhausted or as a genai APIError
+    with code 429 / status RESOURCE_EXHAUSTED; both mean back off and retry."""
+    if isinstance(e, exceptions.ResourceExhausted):
+        return True
+    return isinstance(e, errors.APIError) and (
+        e.code == 429 or getattr(e, "status", None) == "RESOURCE_EXHAUSTED"
     )
 
 
@@ -210,10 +224,22 @@ def generate_image(
                     metrics.add_image(model_id)
                     return {"status": "generated", "path": out_path}
             return {"status": "no_image", "path": ""}
-        except exceptions.ResourceExhausted as e:
-            wait_time = 60
-            logging.warning("Rate/quota hit for %s on %s: %s", prompt.id, model_id, e)
-            time.sleep(wait_time)
+        except (exceptions.ResourceExhausted, errors.APIError) as e:
+            if _is_rate_limit_error(e):
+                wait_time = 60
+                logging.warning("Rate/quota hit for %s on %s: %s", prompt.id, model_id, e)
+                time.sleep(wait_time)
+            else:
+                logging.warning(
+                    "Generation failed for %s on %s attempt %s/%s: %s",
+                    prompt.id,
+                    model_id,
+                    attempt + 1,
+                    max_retries,
+                    e,
+                )
+                if attempt < max_retries - 1:
+                    time.sleep(5 * (2 ** attempt))
         except Exception as e:
             logging.warning(
                 "Generation failed for %s on %s attempt %s/%s: %s",
@@ -286,6 +312,28 @@ def score_image(
             with open(score_path, "w") as f:
                 json.dump(score, f, indent=2)
             return score
+        except (exceptions.ResourceExhausted, errors.APIError) as e:
+            if _is_rate_limit_error(e):
+                logging.warning(
+                    "Rate/quota hit scoring %s/%s attempt %s/%s: %s",
+                    prompt.id,
+                    model_id,
+                    attempt + 1,
+                    max_retries,
+                    e,
+                )
+                time.sleep(60)
+            else:
+                logging.warning(
+                    "Scoring failed for %s/%s attempt %s/%s: %s",
+                    prompt.id,
+                    model_id,
+                    attempt + 1,
+                    max_retries,
+                    e,
+                )
+                if attempt < max_retries - 1:
+                    time.sleep(5 * (2 ** attempt))
         except Exception as e:
             logging.warning(
                 "Scoring failed for %s/%s attempt %s/%s: %s",
@@ -339,7 +387,10 @@ def build_manual_rows(base_dir: str, prompts: Iterable[GridPrompt]) -> List[Dict
 
 
 def estimated_image_cost(model_id: str) -> float:
-    return IMAGE_OUTPUT_PRICE.get(model_id, 0.0)
+    spec = model_spec(model_id)
+    if spec is None or spec.image_output_price is None:
+        return 0.0
+    return spec.image_output_price
 
 
 def write_manifest(base_dir: str, rows: List[Dict[str, Any]]) -> None:
@@ -366,7 +417,7 @@ def write_html_report(base_dir: str, rows: List[Dict[str, Any]]) -> None:
     by_prompt: Dict[str, List[Dict[str, Any]]] = {}
     for row in rows:
         by_prompt.setdefault(row["prompt_id"], []).append(row)
-    html = [
+    parts = [
         "<!doctype html><meta charset='utf-8'><title>overripe Image Grid</title>",
         "<style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;margin:24px;background:#f7f5ef;color:#222}"
         "h1{font-size:24px}h2{margin-top:32px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}"
@@ -375,27 +426,32 @@ def write_html_report(base_dir: str, rows: List[Dict[str, Any]]) -> None:
         "<h1>overripe Image Model Comparison</h1>",
     ]
     for prompt_id, prompt_rows in by_prompt.items():
-        html.append(f"<h2>{prompt_id}</h2><div class='grid'>")
+        parts.append(f"<h2>{html.escape(str(prompt_id))}</h2><div class='grid'>")
         for row in prompt_rows:
             img = row.get("image_path", "")
             rel = os.path.relpath(img, base_dir) if img else ""
-            html.append("<div class='card'>")
+            label = html.escape(str(row.get("model_label") or ""))
+            parts.append("<div class='card'>")
             if rel and os.path.exists(img):
-                html.append(f"<img src='{rel}' alt='{row['model_label']}'>")
+                parts.append(f"<img src='{html.escape(rel)}' alt='{label}'>")
             else:
-                html.append("<div style='aspect-ratio:1/1;background:#eee;display:grid;place-items:center'>pending</div>")
-            html.append(
-                f"<div class='meta'><div><b>{row['model_label']}</b></div>"
-                f"<div class='score'>overall: {row.get('overall', '')}</div>"
-                f"<div>subject: {row.get('subject_adherence', '')} text: {row.get('text_rendering', '')}</div>"
-                f"<div>edit: {row.get('editability', '')} style: {row.get('style_drift', '')}</div>"
+                parts.append("<div style='aspect-ratio:1/1;background:#eee;display:grid;place-items:center'>pending</div>")
+            def _score(key: str) -> str:
+                value = row.get(key)
+                return html.escape(str(value)) if value is not None else ""
+
+            parts.append(
+                f"<div class='meta'><div><b>{label}</b></div>"
+                f"<div class='score'>overall: {_score('overall')}</div>"
+                f"<div>subject: {_score('subject_adherence')} text: {_score('text_rendering')}</div>"
+                f"<div>edit: {_score('editability')} style: {_score('style_drift')}</div>"
                 f"<div>cost: ${float(row.get('estimated_cost_usd') or 0):.3f}</div>"
-                f"<div>{row.get('notes', '')}</div></div>"
+                f"<div>{html.escape(str(row.get('notes') or ''))}</div></div>"
             )
-            html.append("</div>")
-        html.append("</div>")
+            parts.append("</div>")
+        parts.append("</div>")
     with open(os.path.join(base_dir, "report.html"), "w") as f:
-        f.write("\n".join(html))
+        f.write("\n".join(parts))
 
 
 def run_grid(args: argparse.Namespace) -> None:

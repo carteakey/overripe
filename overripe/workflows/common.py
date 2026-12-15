@@ -20,7 +20,7 @@ from overripe.core.catalog import (
     normalize_stylizer_models,
     rotation_signature,
 )
-from overripe.core.client import get_genai_client
+from overripe.core.client import client_backend_label, get_genai_client
 from overripe.core.config import load_config, pick
 from overripe.core.models import QuotaExceededError, UsageMetrics
 
@@ -78,6 +78,8 @@ def add_common_args(parser: argparse.ArgumentParser) -> None:
     g = parser.add_argument_group("backend (Google AI Studio by default)")
     g.add_argument("--vertexai", "--use-vertex", "--use_vertex", "--enterprise", dest="vertexai", action="store_true", default=None,
                    help="Use Google Cloud Vertex AI instead of Google AI Studio.")
+    g.add_argument("--no-vertexai", "--no_vertexai", dest="vertexai", action="store_false", default=None,
+                   help="Force Google AI Studio (Gemini Developer API) even if use_vertexai: true is set in config.yaml.")
     g.add_argument("--aistudio", "--ai-studio", dest="vertexai", action="store_false",
                    help="Force Google AI Studio (Gemini Developer API) even if Vertex AI is configured.")
     g.add_argument("--api-key", "--api_key", dest="api_key", default=None,
@@ -144,9 +146,7 @@ def setup(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Setup:
     if any(model_provider(m) == "openai" for m in model_ids) and not os.getenv("OPENAI_API_KEY"):
         sys.exit("OPENAI_API_KEY is not set, but the stylizer rotation includes an OpenAI model.")
 
-    api = getattr(client, "_api_client", None)
-    backend = (f"Google Cloud Vertex AI (Project: {getattr(api, 'project', 'default')})"
-               if getattr(api, "vertexai", False) else "Google AI Studio")
+    backend = client_backend_label(client)
     model_tier = rotation_signature(model_ids)
     cache_dir = os.path.join(resolve_cache_base(), "stylized", style.slug)
     os.makedirs(cache_dir, exist_ok=True)

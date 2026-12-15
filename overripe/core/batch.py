@@ -64,15 +64,37 @@ def save_registry(session_dir: str, registry: Dict[str, Dict[str, Any]]) -> None
     atomic_write_json(_registry_path(session_dir), registry)
 
 
-def compute_batch_key(model_id: str, stylize_items: List[Dict]) -> str:
-    """Stable key for a batch: model + sorted frame paths. Re-submitting the
-    same set of frames under the same model will hit the same registry entry."""
+def _file_content_hash(frame_path: str) -> str:
+    """MD5 of file bytes (same digest as stylize.get_file_hash), or '' if unreadable."""
+    try:
+        hasher = hashlib.md5()
+        with open(frame_path, "rb") as f:
+            for chunk in iter(lambda: f.read(4096), b""):
+                hasher.update(chunk)
+        return hasher.hexdigest()
+    except OSError:
+        return ""
+
+
+def compute_batch_key(
+    model_id: str,
+    stylize_items: List[Dict],
+    temperature: float = 0.7,
+    top_p: float = 0.95,
+    top_k: int = 40,
+) -> str:
+    """Stable key for a batch: model + sampling params + sorted items keyed by
+    file content. Re-submitting the same bytes under the same model and
+    sampling parameters will hit the same registry entry; changing the file
+    bytes or any sampling parameter produces a different key."""
     h = hashlib.md5()
     h.update(model_id.encode())
+    h.update(f"|temperature={temperature!r}|top_p={top_p!r}|top_k={top_k!r}".encode())
     for item in sorted(stylize_items, key=lambda x: x["key"]):
         h.update(item["key"].encode())
         h.update(item["frame_path"].encode())
         h.update(item["prompt"].encode())
+        h.update(_file_content_hash(item["frame_path"]).encode())
     return f"{model_id}:{h.hexdigest()[:12]}"
 
 
@@ -183,7 +205,10 @@ def submit_stylize_batch(
     """
     os.makedirs(session_dir, exist_ok=True)
     api_model, image_size = api_model_and_image_size(model_id)
-    jsonl_path = os.path.join(session_dir, "batch_input.jsonl")
+    batch_key = compute_batch_key(model_id, stylize_items, temperature=temperature, top_p=top_p, top_k=top_k)
+    hash_part = batch_key.rsplit(":", 1)[-1]
+    slug = model_cache_slug(model_id)
+    jsonl_path = os.path.join(session_dir, f"batch_input_{slug}_{hash_part}.jsonl")
     n = _write_jsonl(stylize_items, temperature, top_p, top_k, jsonl_path, image_size=image_size)
     logging.info(f"Batch: wrote {n} requests to {jsonl_path}")
 
@@ -218,7 +243,7 @@ def get_or_submit_job(
     this exact batch and the job is still alive or succeeded, reuse it.
     Otherwise submit fresh."""
     registry = load_registry(session_dir)
-    key = compute_batch_key(model_id, stylize_items)
+    key = compute_batch_key(model_id, stylize_items, temperature=temperature, top_p=top_p, top_k=top_k)
     existing = registry.get(key)
     if existing and existing.get("job_name"):
         state = existing.get("state")
@@ -239,6 +264,9 @@ def get_or_submit_job(
         "submitted_at": time.time(),
         "n_requests": len(stylize_items),
         "model_id": model_id,
+        "temperature": temperature,
+        "top_p": top_p,
+        "top_k": top_k,
     }
     save_registry(session_dir, registry)
     return job_name, False
@@ -254,6 +282,7 @@ def poll_batch_job(
     session_dir: Optional[str] = None,
     poll_interval: int = 30,
     max_wait_hours: float = 24.0,
+    metrics: Optional[UsageMetrics] = None,
 ) -> Any:
     """Block until the batch reaches a terminal state. Returns the final job
     object. Updates the registry on each poll so a Ctrl-C leaves accurate state.
@@ -278,7 +307,9 @@ def poll_batch_job(
         except Exception as e:
             msg = str(e).lower()
             if "quota" in msg or "per day" in msg:
-                raise QuotaExceededError(f"Quota hit while polling batch {job_name}: {e}")
+                qe = QuotaExceededError(f"Quota hit while polling batch {job_name}: {e}")
+                qe.metrics_snapshot = metrics
+                raise qe
             logging.warning(f"Batch poll error (will retry): {e}")
             time.sleep(poll_interval)
             continue
@@ -436,7 +467,7 @@ def run_stylize_batch(
     )
     job = poll_batch_job(
         client, job_name, session_dir=session_dir,
-        poll_interval=poll_interval, max_wait_hours=max_wait_hours,
+        poll_interval=poll_interval, max_wait_hours=max_wait_hours, metrics=metrics,
     )
     return process_batch_results(
         client, job, stylize_items, output_dir, cache_dir, model_id, metrics=metrics,

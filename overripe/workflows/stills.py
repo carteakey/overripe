@@ -7,26 +7,15 @@ import subprocess
 from pathlib import Path
 from typing import List
 
-
-def _run_json(cmd: List[str]) -> dict:
-    result = subprocess.run(cmd, check=True, capture_output=True, text=True)
-    return json.loads(result.stdout)
-
-
-def media_duration(path: str) -> float:
-    data = _run_json([
-        "ffprobe", "-v", "error",
-        "-show_entries", "format=duration",
-        "-of", "json",
-        path,
-    ])
-    return float(data["format"]["duration"])
+from overripe.core.inputs import INDEXED_IMAGE_SUFFIXES, list_photo_paths
+from overripe.video.ffmpeg import _run_json, media_duration  # noqa: F401  (re-exported)
 
 
 def collect_images(input_dir: str) -> List[Path]:
-    exts = {".png", ".jpg", ".jpeg", ".webp"}
-    images = [p for p in Path(input_dir).iterdir() if p.suffix.lower() in exts]
-    return sorted(images)
+    return [
+        Path(p) for p in list_photo_paths(input_dir)
+        if Path(p).suffix.lower() in INDEXED_IMAGE_SUFFIXES
+    ]
 
 
 def build_stills_trailer(

@@ -33,8 +33,9 @@ class TestSequenceTrailer(unittest.TestCase):
         self.assertEqual(values["source_black_mean_threshold"], 5.0)
         self.assertEqual(values["source_black_max_threshold"], 45)
         self.assertTrue(values["crop_source_bars"])
-        self.assertEqual(values["source_fit_mode"], "cover")
-        self.assertEqual(values["generated_fit_mode"], "cover")
+        # Explicit fit modes win over the preset default.
+        self.assertEqual(values["source_fit_mode"], "contain")
+        self.assertEqual(values["generated_fit_mode"], "contain")
         self.assertEqual(values["overlay_letterbox_pixels"], 129)
 
     def test_crop_black_borders_handles_all_black_frames(self):

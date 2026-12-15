@@ -4,7 +4,8 @@ import threading
 import unittest
 
 
-from overripe.core.models import UsageMetrics
+from overripe.core.catalog import DIRECTOR_MODEL, JUDGE_MODEL, MODEL_SPECS
+from overripe.core.models import IMAGE_OUTPUT_PRICE, TOKEN_RATES, VEO_RATE_PER_SEC, UsageMetrics
 
 
 class _Meta:
@@ -171,6 +172,47 @@ class TestUsageMetrics(unittest.TestCase):
         # tokens: 1000*1.50/1M + 200*7.50/1M = 0.0015 + 0.0015 = 0.003
         # images: 0.0336 + 0.5*0.0504 = 0.0336 + 0.0252 = 0.0588
         self.assertAlmostEqual(m._compute_cost(), 0.003 + 0.0588, places=6)
+
+    def test_pricing_views_are_derived_from_catalog_specs(self):
+        self.assertEqual(
+            TOKEN_RATES,
+            {
+                model_id: (spec.input_per_1m, spec.output_per_1m)
+                for model_id, spec in MODEL_SPECS.items()
+                if spec.input_per_1m is not None and spec.output_per_1m is not None
+            },
+        )
+        self.assertEqual(
+            IMAGE_OUTPUT_PRICE,
+            {
+                model_id: spec.image_output_price
+                for model_id, spec in MODEL_SPECS.items()
+                if spec.image_output_price is not None
+            },
+        )
+        self.assertEqual(
+            VEO_RATE_PER_SEC,
+            {
+                model_id: spec.veo_rate_per_sec
+                for model_id, spec in MODEL_SPECS.items()
+                if spec.veo_rate_per_sec is not None
+            },
+        )
+        for model_id, spec in MODEL_SPECS.items():
+            with self.subTest(model_id=model_id):
+                if spec.input_per_1m is None:
+                    self.assertNotIn(model_id, TOKEN_RATES)
+                if spec.image_output_price is None:
+                    self.assertNotIn(model_id, IMAGE_OUTPUT_PRICE)
+                if spec.veo_rate_per_sec is None:
+                    self.assertNotIn(model_id, VEO_RATE_PER_SEC)
+
+    def test_catalog_director_and_judge_models_are_priced(self):
+        for model_id in (DIRECTOR_MODEL, JUDGE_MODEL):
+            m = UsageMetrics()
+            m.add_usage(_Resp(prompt=1000, candidates=500, thoughts=100), model_id)
+            # 1000 * $2/1M + 600 * $12/1M, same rates as the legacy pro IDs.
+            self.assertAlmostEqual(m._compute_cost(), 0.0092, places=6)
 
 
 if __name__ == "__main__":

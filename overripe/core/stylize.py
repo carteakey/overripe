@@ -1,8 +1,6 @@
 import os
-import shutil
 import time
 import logging
-import hashlib
 import base64
 import io
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -14,9 +12,12 @@ from tqdm import tqdm
 from typing import List, Optional
 
 from overripe.core.models import FrameInfo, UsageMetrics, QuotaExceededError
-from overripe.core.catalog import api_model_and_image_size, model_cache_slug, model_provider
+from overripe.core.cache import FrameCache, atomic_copy, get_file_hash
+from overripe.core.catalog import api_model_and_image_size, model_provider
 from overripe.core.client import get_genai_client
 from overripe.core import styles
+
+__all__ = ["get_file_hash", "get_scene_description", "process_single_frame", "stylize_frames", "DEFAULT_PROMPT"]
 
 try:
     from pillow_heif import register_heif_opener
@@ -26,14 +27,6 @@ except ImportError:
 
 # The default style's image prompt, for callers that pass none (see overripe/core/styles.py for the presets).
 DEFAULT_PROMPT = styles.PRESETS[styles.DEFAULT].image
-
-def get_file_hash(file_path: str) -> str:
-    """Returns MD5 hash of a file."""
-    hasher = hashlib.md5()
-    with open(file_path, 'rb') as f:
-        for chunk in iter(lambda: f.read(4096), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
 
 def get_scene_description(client: genai.Client, frame_path: str, metrics: UsageMetrics = None) -> str:
     """
@@ -101,28 +94,23 @@ def process_single_frame(client: genai.Client, frame_info: FrameInfo, output_dir
     input_path = frame_info["path"]
     orig_index = frame_info.get("original_frame_index", 0)
     
-    # 1. Check Global Cache
-    # Append model_id type to hash to ensure different models have different cache entries
-    frame_hash = get_file_hash(input_path)
-    model_slug = model_cache_slug(model_id)
-    cache_path = os.path.join(cache_dir, f"{frame_hash}_{model_slug}.png")
+    # 1. Check the frame cache (keyed by source hash + model slug). A cache
+    # hit is copied over any stale session output atomically; a session
+    # output that merely exists proves nothing about its style, model, or
+    # source, so it is never trusted on its own here (run.py's session
+    # manifest is the resume guard for whole sessions).
+    cache = FrameCache(cache_dir)
+    cached_path = cache.get(input_path, model_id)
     out_name = f"stylized_{orig_index:06d}.png"
     out_path = os.path.join(output_dir, out_name)
-    
-    if os.path.exists(cache_path):
-        if not os.path.exists(out_path):
-            shutil.copy(cache_path, out_path)
+
+    if cached_path is not None:
+        atomic_copy(cached_path, out_path)
         return {
             "path": out_path,
             "original_frame_index": orig_index
         }
-        
-    if os.path.exists(out_path):
-        return {
-            "path": out_path,
-            "original_frame_index": orig_index
-        }
-        
+
     # Build smart prompt
     context_prefix = f"The scene contains: {scene_description}. " if scene_description else ""
     full_prompt = f"{context_prefix}{style_prompt}"
@@ -133,10 +121,8 @@ def process_single_frame(client: genai.Client, frame_info: FrameInfo, output_dir
                 raise RuntimeError("HEIC input requires the `pillow-heif` package.")
             if model_provider(model_id) == "openai":
                 out_img = _generate_openai_image(input_path, full_prompt, model_id)
-                out_img.save(out_path)
-                if not os.path.exists(cache_dir):
-                    os.makedirs(cache_dir)
-                out_img.save(cache_path)
+                cached_path = cache.put_image(input_path, model_id, out_img)
+                atomic_copy(cached_path, out_path)
                 if metrics:
                     metrics.add_image(model_id)
                 return {
@@ -168,11 +154,11 @@ def process_single_frame(client: genai.Client, frame_info: FrameInfo, output_dir
                     continue
                 if part.inline_data is not None:
                     out_img = part.as_image()
-                    out_img.save(out_path)
-                    # Save to cache for future runs
-                    if not os.path.exists(cache_dir):
-                        os.makedirs(cache_dir)
-                    out_img.save(cache_path)
+                    # Cache first (atomically), then mirror to the session
+                    # output (atomically); a crash between them resumes
+                    # from the cache on the next run.
+                    cached_path = cache.put_image(input_path, model_id, out_img)
+                    atomic_copy(cached_path, out_path)
                     if metrics:
                         metrics.add_image(model_id)
                     
@@ -237,10 +223,8 @@ def stylize_frames(
     Takes a list of frame dicts and stylizes each concurrently using the Gemini API.
     Uses scene_description to maintain consistency.
     """
-    if not os.path.exists(output_dir):
-        os.makedirs(output_dir)
-    if not os.path.exists(cache_dir):
-        os.makedirs(cache_dir)
+    os.makedirs(output_dir, exist_ok=True)
+    FrameCache(cache_dir)  # creates the cache dir race-safely
 
     if client is None:
         client = get_genai_client()

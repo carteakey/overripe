@@ -24,8 +24,87 @@ from overripe.core.run import stylize_scenes
 from overripe.video.assemble import create_video_from_frames
 from overripe.video.director import get_video_script
 from overripe.video.extract import extract_frames_from_script, extract_scenes_from_video
-from overripe.video.veo import generate_scene_video
+from overripe.video.ffmpeg import build_mux_command, has_audio_stream, should_mux_audio
+from overripe.video.veo import generate_scene_video, resolve_animator_settings
 from overripe.workflows.common import CACHE_BASE, OUTPUT_BASE, add_common_args, get_slug, resolve_cache_base, run_guarded, setup
+
+
+def resolve_session_id(session_id_arg, inputs, index: int) -> str:
+    """Session directory name for inputs[index].
+
+    No --session_id: a fresh uuid_slug per input (existing behaviour). One input
+    with --session_id: the name as-is, so single-video resume paths are unchanged.
+    Multiple inputs sharing --session_id: scoped per input as
+    "<session_id>_<input_slug>" (matching images.py), with an "_<index>" suffix
+    when two inputs slug-collide (same basename in different folders), so no
+    input's extracted_frames/scenes.json or outputs overwrite another's.
+    """
+    input_path = inputs[index]
+    slug = get_slug(input_path) or "video"
+    if not session_id_arg:
+        return f"{uuid.uuid4().hex[:8]}_{slug}"
+    if len(inputs) <= 1:
+        return session_id_arg
+    slugs = [(get_slug(p) or "video") for p in inputs]
+    if slugs.count(slug) > 1:
+        return f"{session_id_arg}_{slug}_{index}"
+    return f"{session_id_arg}_{slug}"
+
+
+def add_source_audio(video_path: str, source_path: str, output_format: str):
+    """Mux the source audio onto an assembled video; returns the _with_audio path or None.
+
+    Skips cleanly (returns None, runs no ffmpeg) for GIF outputs, which have no
+    audio track, and for sources with no audio stream.
+    """
+    if (output_format or "mp4").lower() == "gif":
+        logging.info("GIF output has no audio track; skipping audio mux.")
+        return None
+    if not has_audio_stream(source_path):
+        logging.info(f"No audio stream in {source_path}; skipping audio mux.")
+        return None
+    root, ext = os.path.splitext(video_path)
+    final_with_audio_path = f"{root}_with_audio{ext}"
+    try:
+        subprocess.run(
+            build_mux_command(video_path, source_path, final_with_audio_path),
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except subprocess.CalledProcessError:
+        logging.error("Error adding audio with ffmpeg. The silent video is available.")
+        return None
+    except FileNotFoundError:
+        logging.error("ffmpeg not found. The silent video is available.")
+        return None
+    logging.info(f"Done! Standard Video with original audio saved to: {final_with_audio_path}")
+    return final_with_audio_path
+
+
+def build_sync_command(seg_path, input_path, sync_path, orig_start, orig_duration, veo_src_seconds, include_audio: bool):
+    """ffmpeg command conforming one Veo segment to its scene length, with optional source audio."""
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", seg_path,
+        "-ss", f"{orig_start:.3f}", "-t", f"{orig_duration:.3f}", "-i", input_path,
+        "-filter_complex", f"[0:v]setpts=({orig_duration}/{veo_src_seconds})*PTS[v]",
+        "-map", "[v]",
+    ]
+    if include_audio:
+        cmd += ["-map", "1:a:0?"]
+    cmd += ["-c:v", "libx264"]
+    if include_audio:
+        cmd += ["-c:a", "aac"]
+    cmd += ["-shortest", sync_path]
+    return cmd
+
+
+def build_concat_command(concat_list_path, output_path, output_format: str):
+    """ffmpeg concat command; GIF finals are re-encoded (segments hold H.264, not GIF frames)."""
+    cmd = ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list_path]
+    if (output_format or "mp4").lower() != "gif":
+        cmd += ["-c", "copy"]
+    cmd.append(output_path)
+    return cmd
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -61,19 +140,18 @@ def run(argv=None) -> None:
     skip_black_frames = args.skip_black_frames or bool(proc.get("skip_black_frames", False))
     client, metrics, model_tier = S.client, S.metrics, S.model_tier
 
-    animator_cfg = S.config.get("models", {}).get("animator", {})
-    veo_model = animator_cfg.get("name", "veo-3.1-fast-generate-preview")
-    veo_person_generation = animator_cfg.get("person_generation", "allow_adult")
+    animator_settings = resolve_animator_settings(config=S.config)
+    veo_model = animator_settings["model_id"]
+    veo_person_generation = animator_settings["person_generation"]
+    veo_max_wait_seconds = animator_settings["max_wait_seconds"]
 
     # synced Veo segments are reused across sessions, so they are kept per style too
     segments_cache = os.path.join(resolve_cache_base(), "segments", S.style.slug)
     os.makedirs(segments_cache, exist_ok=True)
 
-    for input_path in args.inputs:
+    for input_index, input_path in enumerate(args.inputs):
         input_slug = get_slug(input_path)
-        session_id = args.session_id if args.session_id else f"{uuid.uuid4().hex[:8]}_{input_slug}"
-        if args.session_id and len(args.inputs) > 1:
-            session_id = f"{args.session_id}_{input_slug}"
+        session_id = resolve_session_id(args.session_id, args.inputs, input_index)
         logging.info(f"=== Processing: {input_path} (Session ID: {session_id}) ===")
 
         base_dir = os.path.join(OUTPUT_BASE, session_id)
@@ -169,6 +247,9 @@ def run(argv=None) -> None:
         logging.info("=== Phase 3: Assembly & Output ===")
         if use_veo:
             logging.info(f"Generating Veo segments for {len(scenes)} scenes...")
+            # Probe the source once: silent (or GIF-bound) runs sync video-only
+            # segments instead of muxing AAC that the final output cannot hold.
+            include_audio = should_mux_audio(output_format, has_audio_stream(input_path))
             sync_segments = []
 
             # Per-segment state file. Keyed by seg_id so reruns can skip
@@ -202,6 +283,10 @@ def run(argv=None) -> None:
                 # reuse each other's Veo outputs (different stylized frames
                 # produce different-looking Veo videos).
                 seg_id = f"{input_slug}_{model_tier}_{int(orig_start*1000):06d}_{int(orig_end*1000):06d}"
+                if (output_format or "mp4").lower() == "gif":
+                    # GIF-bound syncs are video-only; keep them out of the
+                    # audio-bearing segment cache used by mp4 runs.
+                    seg_id = f"{seg_id}_silent"
                 seg_path = os.path.join(veo_dir, f"{seg_id}.mp4")
                 sync_seg_path = os.path.join(veo_dir, f"{seg_id}_sync.mp4")
                 global_sync_path = os.path.join(segments_cache, f"{seg_id}_sync.mp4")
@@ -246,6 +331,8 @@ def run(argv=None) -> None:
                         video_prompt=S.style.video,
                         model_id=veo_model,
                         person_generation=veo_person_generation,
+                        config=S.config,
+                        max_wait_seconds=veo_max_wait_seconds,
                     )
                     if os.path.exists(seg_path):
                         veo_progress[seg_id] = {"state": "veo_done", "veo_path": seg_path, "dur_str": dur_str}
@@ -259,15 +346,10 @@ def run(argv=None) -> None:
                         # original scene's duration. dur_str is the length
                         # Veo actually produced (4 / 6 / 8s).
                         veo_src_seconds = float(dur_str)
-                        subprocess.run([
-                            "ffmpeg", "-y",
-                            "-i", seg_path, # The Veo video
-                            "-ss", f"{orig_start:.3f}", "-t", f"{orig_duration:.3f}", "-i", input_path, # Source audio
-                            "-filter_complex", f"[0:v]setpts=({orig_duration}/{veo_src_seconds})*PTS[v]",
-                            "-map", "[v]", "-map", "1:a:0?",
-                            "-c:v", "libx264", "-c:a", "aac", "-shortest",
-                            sync_seg_path
-                        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        subprocess.run(
+                            build_sync_command(seg_path, input_path, sync_seg_path, orig_start, orig_duration, veo_src_seconds, include_audio),
+                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        )
 
                         # Save to global cache
                         shutil.copy(sync_seg_path, global_sync_path)
@@ -294,7 +376,7 @@ def run(argv=None) -> None:
                 logging.info(f"Concatenating {len(sync_segments)} synced segments into final trailer...")
                 try:
                     subprocess.run(
-                        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list_path, "-c", "copy", veo_final_output],
+                        build_concat_command(concat_list_path, veo_final_output, output_format),
                         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
                     )
                     logging.info(f"Done! Perfectly Synced Trailer saved to: {veo_final_output}")
@@ -310,29 +392,8 @@ def run(argv=None) -> None:
                 all_stylized_ordered.extend(scene["stylized_frames"])
 
             create_video_from_frames(all_stylized_ordered, final_output, fps)
-            logging.info(f"Initial assembled video saved to: {final_output}. Now adding original audio...")
-
-            final_with_audio_path = final_output.replace(f".{ext}", f"_with_audio.{ext}")
-            try:
-                subprocess.run(
-                    [
-                        "ffmpeg", "-y", 
-                        "-i", final_output, 
-                        "-i", input_path, 
-                        "-c:v", "copy", 
-                        "-c:a", "aac", 
-                        "-map", "0:v:0", 
-                        "-map", "1:a:0?", 
-                        "-shortest", 
-                        final_with_audio_path
-                    ],
-                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                )
-                logging.info(f"Done! Standard Video with original audio saved to: {final_with_audio_path}")
-            except subprocess.CalledProcessError:
-                logging.error("Error adding audio with ffmpeg. The silent video is available.")
-            except FileNotFoundError:
-                logging.error("ffmpeg not found. The silent video is available.")
+            logging.info(f"Initial assembled video saved to: {final_output}. Now adding original audio if the output format and source allow it...")
+            add_source_audio(final_output, input_path, output_format)
 
     print(metrics)
 

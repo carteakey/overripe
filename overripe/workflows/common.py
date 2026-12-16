@@ -83,8 +83,12 @@ def add_common_args(parser: argparse.ArgumentParser) -> None:
     g.add_argument("--api-key", "--api_key", dest="api_key", default=None,
                    help="Direct Google AI Studio API key (overrides GEMINI_API_KEY / GOOGLE_API_KEY).")
     g.add_argument("--project", default=None, help="Google Cloud project ID (Vertex AI).")
-    g.add_argument("--location", default=None, help="Google Cloud region (default: us-central1).")
+    g.add_argument("--location", default=None, help="Google Cloud region (default: us-central1; NB3 auto-routes to global).")
     g.add_argument("--credentials", default=None, help="Path to a service account JSON key.")
+    g.add_argument("--gcs-bucket", "--gcs_bucket", dest="gcs_bucket", default=None,
+                   help="GCS bucket for Vertex AI batch jobs (default: OVERRIPE_GCS_BUCKET or overripe-batch-<project>).")
+    g.add_argument("--max-budget-usd", "--max_budget_usd", dest="max_budget_usd", type=float, default=None,
+                   help="Abort before calling the API if estimated uncached image spend exceeds this USD cap.")
 
 
 @dataclass
@@ -104,6 +108,8 @@ class Setup:
     batch_max_wait_hours: float
     max_workers: int
     describe: bool = True
+    gcs_bucket: str | None = None
+    max_budget_usd: float | None = None
 
 
 def setup(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Setup:
@@ -162,6 +168,8 @@ def setup(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Setup:
         batch_max_wait_hours=float(proc.get("batch_max_wait_hours", 24.0)),
         max_workers=proc.get("max_workers", 4),
         describe=bool(pick(args.describe, proc.get("describe"), True)),
+        gcs_bucket=pick(args.gcs_bucket, config.get("google_cloud", {}).get("gcs_bucket"), None),
+        max_budget_usd=pick(args.max_budget_usd, proc.get("max_budget_usd"), None),
     )
 
 

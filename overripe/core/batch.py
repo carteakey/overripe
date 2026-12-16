@@ -1,10 +1,16 @@
-"""Gemini Batch API path for stylization.
+"""Gemini Batch API path for stylization (Google AI Studio & Google Cloud Vertex AI).
 
-Trade-offs vs the sync path (src/stylizer.py):
-- **50% cost** at the same quality.
-- **Higher rate limits** (batch has its own bucket).
-- **Async**, SLO 24h but usually minutes. The CLI blocks on polling.
+Trade-offs vs the sync path (overripe/core/stylize.py):
+- **50% cost** at the same quality (both AI Studio Batch and Vertex AI Batch Prediction).
+- **Higher rate limits** (dynamic capacity pool without strict interactive RPM caps).
+- **Async**, SLO 24h but usually minutes. The CLI blocks on polling unless `overripe batch submit` is used.
 - **Not available for Veo** — video generation still uses the sync path.
+
+Backends:
+- **Google AI Studio:** uploads inline-base64 JSONL to the Gemini File API and downloads `job.dest.file_name`.
+- **Google Cloud Vertex AI:** uploads source frames + `fileData` JSONL to Google Cloud Storage (`gs://`),
+  submits a Vertex Batch Prediction job on the model's required location (e.g. `global` for Nano Banana 3),
+  and downloads sharded `predictions*.jsonl` results from `job.dest.gcs_uri`.
 
 Batch jobs survive the process that submitted them: the job name is persisted
 to `{session_dir}/batch_jobs.json` so a re-invocation with the same
@@ -18,6 +24,8 @@ import io
 import json
 import logging
 import os
+import re
+import subprocess
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -27,7 +35,12 @@ from PIL import Image
 
 from overripe.core.config import atomic_write_json
 from overripe.core.models import FrameInfo, QuotaExceededError, UsageMetrics
-from overripe.core.catalog import api_model_and_image_size, model_cache_slug
+from overripe.core.catalog import (
+    api_model_and_image_size,
+    model_cache_slug,
+    supports_sampling_params,
+)
+from overripe.core.client import client_for_model, is_vertex_client
 
 REGISTRY_FILENAME = "batch_jobs.json"
 
@@ -37,6 +50,7 @@ _TERMINAL_STATES = {
     "JOB_STATE_FAILED",
     "JOB_STATE_CANCELLED",
     "JOB_STATE_EXPIRED",
+    "JOB_STATE_PARTIALLY_SUCCEEDED",
 }
 
 
@@ -77,6 +91,104 @@ def compute_batch_key(model_id: str, stylize_items: List[Dict]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# GCS helpers (Vertex AI Batch Prediction)
+# ---------------------------------------------------------------------------
+
+def resolve_gcs_bucket(client: Any, gcs_bucket: Optional[str] = None) -> Optional[str]:
+    """Resolve the GCS bucket name (without gs://) for Vertex AI batch jobs."""
+    raw = gcs_bucket or os.getenv("OVERRIPE_GCS_BUCKET")
+    if raw:
+        cleaned = raw.strip()
+        if cleaned.startswith("gs://"):
+            cleaned = cleaned[5:]
+        return cleaned.strip("/").split("/")[0] or None
+    api = getattr(client, "_api_client", None)
+    project = getattr(api, "project", None)
+    if isinstance(project, str) and project.strip():
+        slug = re.sub(r"[^a-z0-9-]+", "-", project.strip().lower()).strip("-")
+        return f"overripe-batch-{slug}"
+    return None
+
+
+def _ensure_gcs_bucket(bucket: str, project: Optional[str] = None, location: str = "US") -> None:
+    """Ensure gs://<bucket> exists, creating it in `project` if needed."""
+    probe = subprocess.run(
+        ["gcloud", "storage", "buckets", "describe", f"gs://{bucket}", "--format=value(name)"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if probe.returncode == 0:
+        return
+    cmd = [
+        "gcloud", "storage", "buckets", "create", f"gs://{bucket}",
+        f"--location={location}",
+        "--uniform-bucket-level-access",
+    ]
+    if project:
+        cmd.append(f"--project={project}")
+    logging.info(f"Batch (Vertex): creating GCS bucket gs://{bucket} (location={location})...")
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if res.returncode != 0:
+        raise RuntimeError(
+            f"Failed to create GCS bucket gs://{bucket}: {res.stderr.strip() or res.stdout.strip()}"
+        )
+
+
+def _gcs_upload_file(local_path: str, gcs_uri: str) -> None:
+    res = subprocess.run(
+        ["gcloud", "storage", "cp", "--quiet", local_path, gcs_uri],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(
+            f"Failed to upload {local_path} to {gcs_uri}: {res.stderr.strip() or res.stdout.strip()}"
+        )
+
+
+def _gcs_list_jsonl(gcs_prefix: str) -> List[str]:
+    prefix = gcs_prefix.rstrip("/")
+    res = subprocess.run(
+        ["gcloud", "storage", "ls", "-r", f"{prefix}/**"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if res.returncode != 0:
+        # Fallback to plain ls in case prefix is already a file or flat folder.
+        res = subprocess.run(
+            ["gcloud", "storage", "ls", prefix],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if res.returncode != 0:
+            raise BatchJobFailed(
+                f"Failed to list Vertex batch outputs at {gcs_prefix}: {res.stderr.strip() or res.stdout.strip()}"
+            )
+    uris = [
+        line.strip()
+        for line in res.stdout.splitlines()
+        if line.strip().startswith("gs://") and line.strip().endswith(".jsonl")
+    ]
+    return sorted(uris)
+
+
+def _gcs_read_text(gcs_uri: str) -> str:
+    res = subprocess.run(
+        ["gcloud", "storage", "cat", gcs_uri],
+        capture_output=True,
+        timeout=600,
+    )
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", errors="replace").strip()
+        raise BatchJobFailed(f"Failed to download Vertex batch output {gcs_uri}: {err}")
+    return res.stdout.decode("utf-8")
+
+
+# ---------------------------------------------------------------------------
 # JSONL serialization
 # ---------------------------------------------------------------------------
 
@@ -86,6 +198,27 @@ _DIRECT_MIME_TYPES = {
     ".png": "image/png",
     ".webp": "image/webp",
 }
+
+
+def _prepare_frame_file(frame_path: str, work_dir: str, key: str) -> Tuple[str, str, str]:
+    """Ensure a local frame file is in a Gemini-supported format. Returns (local_path, mime_type, ext)."""
+    ext = os.path.splitext(frame_path)[1].lower()
+    mime = _DIRECT_MIME_TYPES.get(ext)
+    if mime is not None:
+        return frame_path, mime, ext
+
+    if ext in (".heic", ".heif"):
+        try:
+            from pillow_heif import register_heif_opener
+            register_heif_opener()
+        except ImportError as e:
+            raise RuntimeError("HEIC input requires the `pillow-heif` package.") from e
+
+    os.makedirs(work_dir, exist_ok=True)
+    out_path = os.path.join(work_dir, f"{key}.png")
+    with Image.open(frame_path) as img:
+        img.save(out_path, format="PNG")
+    return out_path, "image/png", ".png"
 
 
 def _encode_frame_inline(frame_path: str) -> Tuple[str, str]:
@@ -109,25 +242,43 @@ def _encode_frame_inline(frame_path: str) -> Tuple[str, str]:
     return "image/png", base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def _build_gen_config(
+    temperature: float,
+    top_p: float,
+    top_k: int,
+    *,
+    image_size: Optional[str] = None,
+    include_sampling_params: bool = True,
+    camel_case: bool = False,
+) -> Dict[str, Any]:
+    gen_cfg: Dict[str, Any] = {
+        "responseModalities": ["TEXT", "IMAGE"],
+    }
+    if include_sampling_params:
+        gen_cfg["temperature"] = temperature
+        gen_cfg["topP" if camel_case else "top_p"] = top_p
+        gen_cfg["topK" if camel_case else "top_k"] = top_k
+    if image_size:
+        gen_cfg["imageConfig"] = {"imageSize": image_size}
+    return gen_cfg
+
+
 def _frame_to_request(
     item: Dict,
     temperature: float,
     top_p: float,
     top_k: int,
     image_size: Optional[str] = None,
+    include_sampling_params: bool = True,
 ) -> Dict:
-    """Build one JSONL line for a single stylization request."""
+    """Build one JSONL line for a single AI Studio Batch stylization request."""
     mime_type, image_b64 = _encode_frame_inline(item["frame_path"])
-    # Per the Batch API image-gen example, image generation requires
-    # responseModalities=["TEXT", "IMAGE"].
-    gen_cfg: Dict[str, Any] = {
-        "temperature": temperature,
-        "top_p": top_p,
-        "top_k": top_k,
-        "responseModalities": ["TEXT", "IMAGE"],
-    }
-    if image_size:
-        gen_cfg["imageConfig"] = {"imageSize": image_size}
+    gen_cfg = _build_gen_config(
+        temperature, top_p, top_k,
+        image_size=image_size,
+        include_sampling_params=include_sampling_params,
+        camel_case=False,
+    )
     return {
         "key": item["key"],
         "request": {
@@ -145,6 +296,40 @@ def _frame_to_request(
     }
 
 
+def _frame_to_vertex_request(
+    item: Dict,
+    gcs_uri: str,
+    mime_type: str,
+    temperature: float,
+    top_p: float,
+    top_k: int,
+    *,
+    image_size: Optional[str] = None,
+    include_sampling_params: bool = True,
+) -> Dict:
+    """Build one Vertex AI Batch Prediction JSONL line using a gs:// fileData reference."""
+    gen_cfg = _build_gen_config(
+        temperature, top_p, top_k,
+        image_size=image_size,
+        include_sampling_params=include_sampling_params,
+        camel_case=True,
+    )
+    return {
+        "request": {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": item["prompt"]},
+                        {"fileData": {"fileUri": gcs_uri, "mimeType": mime_type}},
+                    ],
+                }
+            ],
+            "generationConfig": gen_cfg,
+        }
+    }
+
+
 def _write_jsonl(
     stylize_items: List[Dict],
     temperature: float,
@@ -152,12 +337,22 @@ def _write_jsonl(
     top_k: int,
     out_path: str,
     image_size: Optional[str] = None,
+    include_sampling_params: bool = True,
 ) -> int:
-    """Write the batch input JSONL. Returns number of requests written."""
+    """Write the AI Studio batch input JSONL. Returns number of requests written."""
     n = 0
     with open(out_path, "w", encoding="utf-8") as f:
         for item in stylize_items:
-            f.write(json.dumps(_frame_to_request(item, temperature, top_p, top_k, image_size=image_size)) + "\n")
+            f.write(
+                json.dumps(
+                    _frame_to_request(
+                        item, temperature, top_p, top_k,
+                        image_size=image_size,
+                        include_sampling_params=include_sampling_params,
+                    )
+                )
+                + "\n"
+            )
             n += 1
     return n
 
@@ -165,6 +360,78 @@ def _write_jsonl(
 # ---------------------------------------------------------------------------
 # Submission
 # ---------------------------------------------------------------------------
+
+def _submit_vertex_batch(
+    client: genai.Client,
+    stylize_items: List[Dict],
+    model_id: str,
+    session_dir: str,
+    temperature: float,
+    top_p: float,
+    top_k: int,
+    display_name: Optional[str] = None,
+    gcs_bucket: Optional[str] = None,
+) -> str:
+    """Upload input frames + Vertex JSONL to GCS and submit a Vertex Batch Prediction job."""
+    os.makedirs(session_dir, exist_ok=True)
+    api_model, image_size = api_model_and_image_size(model_id)
+    include_sampling = supports_sampling_params(model_id)
+    batch_client = client_for_model(client, api_model)
+    project = getattr(getattr(batch_client, "_api_client", None), "project", None)
+    bucket = resolve_gcs_bucket(batch_client, gcs_bucket=gcs_bucket)
+    if not bucket:
+        raise ValueError(
+            "Vertex AI batch requires a GCS bucket (--gcs-bucket or OVERRIPE_GCS_BUCKET, "
+            "or a configured GOOGLE_CLOUD_PROJECT)."
+        )
+    _ensure_gcs_bucket(bucket, project=project if isinstance(project, str) else None)
+
+    batch_key = compute_batch_key(model_id, stylize_items)
+    batch_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", batch_key)
+    run_tag = f"{batch_slug}_{int(time.time())}"
+    gcs_base = f"gs://{bucket}/overripe/{run_tag}"
+    transcode_dir = os.path.join(session_dir, "_vertex_batch_inputs")
+    jsonl_path = os.path.join(session_dir, f"batch_input_{model_cache_slug(model_id)}.jsonl")
+
+    lines = []
+    for item in stylize_items:
+        local_path, mime_type, ext = _prepare_frame_file(item["frame_path"], transcode_dir, item["key"])
+        frame_gcs_uri = f"{gcs_base}/inputs/{item['key']}{ext}"
+        _gcs_upload_file(local_path, frame_gcs_uri)
+        lines.append(
+            _frame_to_vertex_request(
+                item,
+                gcs_uri=frame_gcs_uri,
+                mime_type=mime_type,
+                temperature=temperature,
+                top_p=top_p,
+                top_k=top_k,
+                image_size=image_size,
+                include_sampling_params=include_sampling,
+            )
+        )
+
+    with open(jsonl_path, "w", encoding="utf-8") as f:
+        for rec in lines:
+            f.write(json.dumps(rec) + "\n")
+    logging.info(f"Batch (Vertex): wrote {len(lines)} requests to {jsonl_path}")
+
+    input_gcs_uri = f"{gcs_base}/batch_input.jsonl"
+    dest_gcs_uri = f"{gcs_base}/output/"
+    _gcs_upload_file(jsonl_path, input_gcs_uri)
+    logging.info(f"Batch (Vertex): uploaded input JSONL to {input_gcs_uri}")
+
+    job = batch_client.batches.create(
+        model=api_model,
+        src=input_gcs_uri,
+        config={
+            "dest": dest_gcs_uri,
+            "display_name": display_name or f"overripe-batch-{int(time.time())}",
+        },
+    )
+    logging.info(f"Batch (Vertex): created job {job.name} (model={api_model}, dest={dest_gcs_uri})")
+    return job.name
+
 
 def submit_stylize_batch(
     client: genai.Client,
@@ -175,16 +442,28 @@ def submit_stylize_batch(
     top_p: float = 0.95,
     top_k: int = 40,
     display_name: Optional[str] = None,
+    gcs_bucket: Optional[str] = None,
 ) -> str:
-    """Submit a stylization batch. Returns the batch job name ('batches/...').
+    """Submit a stylization batch on AI Studio (File API) or Vertex AI (GCS).
 
-    Uploads a JSONL file to the File API (recommended path for image requests
-    per the Google doc — inline is capped at 20MB and 10 images saturate that).
+    Returns the batch job name ('batches/...' or 'projects/.../batchPredictionJobs/...').
     """
+    if is_vertex_client(client):
+        return _submit_vertex_batch(
+            client, stylize_items, model_id, session_dir,
+            temperature=temperature, top_p=top_p, top_k=top_k,
+            display_name=display_name, gcs_bucket=gcs_bucket,
+        )
+
     os.makedirs(session_dir, exist_ok=True)
     api_model, image_size = api_model_and_image_size(model_id)
+    include_sampling = supports_sampling_params(model_id)
     jsonl_path = os.path.join(session_dir, "batch_input.jsonl")
-    n = _write_jsonl(stylize_items, temperature, top_p, top_k, jsonl_path, image_size=image_size)
+    n = _write_jsonl(
+        stylize_items, temperature, top_p, top_k, jsonl_path,
+        image_size=image_size,
+        include_sampling_params=include_sampling,
+    )
     logging.info(f"Batch: wrote {n} requests to {jsonl_path}")
 
     uploaded = client.files.upload(
@@ -213,6 +492,7 @@ def get_or_submit_job(
     temperature: float,
     top_p: float,
     top_k: int,
+    gcs_bucket: Optional[str] = None,
 ) -> Tuple[str, bool]:
     """Return (job_name, was_resumed). If a prior registry entry exists for
     this exact batch and the job is still alive or succeeded, reuse it.
@@ -222,7 +502,7 @@ def get_or_submit_job(
     existing = registry.get(key)
     if existing and existing.get("job_name"):
         state = existing.get("state")
-        if state in (None, "JOB_STATE_PENDING", "JOB_STATE_RUNNING", "JOB_STATE_SUCCEEDED"):
+        if state in (None, "JOB_STATE_PENDING", "JOB_STATE_RUNNING", "JOB_STATE_QUEUED", "JOB_STATE_SUCCEEDED"):
             logging.info(f"Batch: resuming existing job {existing['job_name']} (state={state})")
             return existing["job_name"], True
         logging.info(
@@ -232,6 +512,7 @@ def get_or_submit_job(
 
     job_name = submit_stylize_batch(
         client, stylize_items, model_id, session_dir, temperature, top_p, top_k,
+        gcs_bucket=gcs_bucket,
     )
     registry[key] = {
         "job_name": job_name,
@@ -248,18 +529,32 @@ def get_or_submit_job(
 # Polling
 # ---------------------------------------------------------------------------
 
+def _client_for_job(client: genai.Client, job_name: str, model_id: Optional[str] = None) -> genai.Client:
+    """Ensure Vertex batch polling hits the location embedded in `job_name` (e.g. `global`)."""
+    if not is_vertex_client(client):
+        return client
+    if model_id:
+        return client_for_model(client, model_id)
+    m = re.search(r"/locations/([^/]+)/", job_name)
+    if m and m.group(1) == "global":
+        return client_for_model(client, "gemini-nano-banana-3")
+    return client
+
+
 def poll_batch_job(
     client: genai.Client,
     job_name: str,
     session_dir: Optional[str] = None,
     poll_interval: int = 30,
     max_wait_hours: float = 24.0,
+    model_id: Optional[str] = None,
 ) -> Any:
     """Block until the batch reaches a terminal state. Returns the final job
     object. Updates the registry on each poll so a Ctrl-C leaves accurate state.
     On non-success terminal states raises BatchJobFailed; on quota-shaped
     errors raises QuotaExceededError so main.py's handler triggers.
     """
+    poll_client = _client_for_job(client, job_name, model_id=model_id)
     deadline = time.time() + max_wait_hours * 3600
     registry_key = None
     registry: Dict[str, Dict[str, Any]] = {}
@@ -274,7 +569,7 @@ def poll_batch_job(
         if time.time() > deadline:
             raise BatchJobFailed(f"Batch job {job_name} exceeded {max_wait_hours}h wait.")
         try:
-            job = client.batches.get(name=job_name)
+            job = poll_client.batches.get(name=job_name)
         except Exception as e:
             msg = str(e).lower()
             if "quota" in msg or "per day" in msg:
@@ -290,7 +585,7 @@ def poll_batch_job(
 
         if state in _TERMINAL_STATES:
             logging.info(f"Batch {job_name} reached terminal state: {state}")
-            if state != "JOB_STATE_SUCCEEDED":
+            if state not in ("JOB_STATE_SUCCEEDED", "JOB_STATE_PARTIALLY_SUCCEEDED"):
                 err = getattr(job, "error", None)
                 raise BatchJobFailed(f"Batch {job_name} ended in {state}: {err}")
             return job
@@ -316,6 +611,60 @@ def _decode_inline_image(part: Dict) -> Optional[bytes]:
     return base64.b64decode(data)
 
 
+def _extract_item_key_from_record(rec: Dict[str, Any], by_key: Dict[str, Dict]) -> Optional[str]:
+    """Resolve an output JSONL line back to its stylize_item key.
+
+    Supports:
+      1. AI Studio top-level `key` field.
+      2. Vertex AI echoed `request.contents[*].parts[*].fileData.fileUri` (stem matches `item["key"]`).
+    """
+    key = rec.get("key")
+    if key and key in by_key:
+        return key
+    req = rec.get("request") or {}
+    for content in req.get("contents") or []:
+        for part in content.get("parts") or []:
+            fd = part.get("fileData") or part.get("file_data") or {}
+            uri = fd.get("fileUri") or fd.get("file_uri")
+            if isinstance(uri, str) and uri:
+                stem = os.path.splitext(os.path.basename(uri.rstrip("/")))[0]
+                if stem in by_key:
+                    return stem
+    return None
+
+
+def _read_batch_result_lines(client: genai.Client, job: Any) -> List[str]:
+    """Read raw JSONL output lines from either AI Studio File API (`dest.file_name`)
+    or Vertex AI GCS (`dest.gcs_uri`)."""
+    dest = getattr(job, "dest", None)
+    file_name = getattr(dest, "file_name", None) if dest else None
+    gcs_uri = getattr(dest, "gcs_uri", None) if dest else None
+
+    # Prefer AI Studio file_name when it's a real string (handles MagicMock where both attrs exist).
+    if isinstance(file_name, str) and file_name:
+        logging.info(f"Batch: downloading results from {file_name}")
+        raw = client.files.download(file=file_name)
+        content = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
+        return [line.strip() for line in content.splitlines() if line.strip()]
+
+    if isinstance(gcs_uri, str) and gcs_uri:
+        logging.info(f"Batch (Vertex): listing results under {gcs_uri}")
+        jsonl_uris = _gcs_list_jsonl(gcs_uri)
+        if not jsonl_uris:
+            raise BatchJobFailed(f"Batch job {getattr(job, 'name', '?')} produced no .jsonl files under {gcs_uri}")
+        lines: List[str] = []
+        for uri in jsonl_uris:
+            logging.info(f"Batch (Vertex): downloading {uri}")
+            text = _gcs_read_text(uri)
+            lines.extend(line.strip() for line in text.splitlines() if line.strip())
+        return lines
+
+    raise BatchJobFailed(
+        f"Batch job {getattr(job, 'name', '?')} has neither dest.file_name nor dest.gcs_uri — "
+        "cannot retrieve results."
+    )
+
+
 def process_batch_results(
     client: genai.Client,
     job: Any,
@@ -325,7 +674,7 @@ def process_batch_results(
     model_id: str,
     metrics: Optional[UsageMetrics] = None,
 ) -> List[FrameInfo]:
-    """Download the batch result file, parse each response, write images to
+    """Download the batch result file(s), parse each response, write images to
     `output_dir/stylized_{index:06d}.png` and to the content-addressable cache
     at `cache_dir/{frame_hash}_{model_slug}.png` (same naming as the sync
     stylizer so reruns can hit the cache).
@@ -338,38 +687,27 @@ def process_batch_results(
     model_slug = model_cache_slug(model_id)
     by_key = {item["key"]: item for item in stylize_items}
 
-    # Results are in a JSONL file; download and parse line-by-line.
-    dest = getattr(job, "dest", None)
-    file_name = getattr(dest, "file_name", None) if dest else None
-    if not file_name:
-        raise BatchJobFailed(
-            f"Batch job {getattr(job, 'name', '?')} has no dest.file_name — "
-            "cannot retrieve results. (Inline-response batches not supported here.)"
-        )
-
-    logging.info(f"Batch: downloading results from {file_name}")
-    raw = client.files.download(file=file_name)
-    content = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
+    raw_lines = _read_batch_result_lines(client, job)
 
     results: List[FrameInfo] = []
-    for line in content.splitlines():
-        line = line.strip()
-        if not line:
-            continue
+    for line in raw_lines:
         try:
             rec = json.loads(line)
         except json.JSONDecodeError:
             logging.warning(f"Batch: skipping unparseable result line: {line[:120]}")
             continue
 
-        key = rec.get("key")
-        if key not in by_key:
-            logging.warning(f"Batch: result has unknown key {key}")
+        key = _extract_item_key_from_record(rec, by_key)
+        if key is None:
+            logging.warning(f"Batch: result has unknown key {rec.get('key')}")
             continue
         item = by_key[key]
 
         if rec.get("error"):
             logging.warning(f"Batch: request {key} failed: {rec['error']}")
+            continue
+        if rec.get("status"):
+            logging.warning(f"Batch: request {key} returned status error: {rec['status']}")
             continue
 
         response = rec.get("response") or {}
@@ -428,15 +766,17 @@ def run_stylize_batch(
     poll_interval: int = 30,
     max_wait_hours: float = 24.0,
     metrics: Optional[UsageMetrics] = None,
+    gcs_bucket: Optional[str] = None,
 ) -> List[FrameInfo]:
-    """End-to-end: submit-or-resume → poll → process. main.py calls this once
-    per stylizer model per run."""
-    job_name, was_resumed = get_or_submit_job(
+    """End-to-end: submit-or-resume -> poll -> process. Called once per stylizer model per run."""
+    job_name, _was_resumed = get_or_submit_job(
         client, stylize_items, model_id, session_dir, temperature, top_p, top_k,
+        gcs_bucket=gcs_bucket,
     )
     job = poll_batch_job(
         client, job_name, session_dir=session_dir,
         poll_interval=poll_interval, max_wait_hours=max_wait_hours,
+        model_id=model_id,
     )
     return process_batch_results(
         client, job, stylize_items, output_dir, cache_dir, model_id, metrics=metrics,

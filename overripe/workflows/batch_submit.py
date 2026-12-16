@@ -34,6 +34,7 @@ def main(argv=None) -> int:
     parser.add_argument("--project", default=None)
     parser.add_argument("--location", default=None)
     parser.add_argument("--credentials", default=None)
+    parser.add_argument("--gcs-bucket", "--gcs_bucket", dest="gcs_bucket", default=None)
     args = parser.parse_args(argv)
     style = styles.resolve(args.style, args.style_text, args.style_file)
 
@@ -71,6 +72,7 @@ def main(argv=None) -> int:
         args.temperature,
         args.top_p,
         args.top_k,
+        gcs_bucket=args.gcs_bucket,
     )
     result = {
         "job_name": job_name,

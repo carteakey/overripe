@@ -131,6 +131,7 @@ def run(argv=None) -> None:
                 session_dir=base_dir, metrics=metrics, batch=S.batch, batch_poll_interval=S.batch_poll_interval,
                 batch_max_wait_hours=S.batch_max_wait_hours, max_workers=S.max_workers, temperature=S.temperature,
                 top_p=S.top_p, top_k=S.top_k, describe=S.describe, save_progress=save_scenes_progress,
+                gcs_bucket=S.gcs_bucket, max_budget_usd=S.max_budget_usd,
             )
 
         else:

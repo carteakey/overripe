@@ -20,8 +20,9 @@ from typing import Callable, List, Optional
 from overripe.core import batch as batch_stylizer
 from overripe.core import styles
 from overripe.core.catalog import model_cache_slug, model_label, model_provider
+from overripe.core.client import is_vertex_client
 from overripe.core.manual import queue_manual_frames
-from overripe.core.models import UsageMetrics
+from overripe.core.models import UsageMetrics, estimate_images_cost_usd
 from overripe.core.stylize import get_file_hash, get_scene_description, stylize_frames
 
 
@@ -44,6 +45,8 @@ def stylize_scenes(
     top_k: int = 40,
     describe: bool = True,
     save_progress: Optional[Callable[[], None]] = None,
+    gcs_bucket: Optional[str] = None,
+    max_budget_usd: Optional[float] = None,
 ) -> List[dict]:
     """Restyle every frame of every scene; returns all stylized frames in order. `cache_dir` should be per style."""
     save = save_progress or (lambda: None)
@@ -90,13 +93,27 @@ def stylize_scenes(
         scene_buckets.append({"scene": scene, "need": need, "done": done})
     save()  # persist descriptions before the expensive work
 
-    if batch and getattr(client._api_client, "vertexai", False):
-        logging.warning(
-            "Gemini Batch API file upload is only supported on Google AI Studio. "
-            "On Google Cloud Vertex AI, batch requires Google Cloud Storage (gs://) input/output. "
-            "Automatically routing through concurrent multithreaded stylization with global caching."
-        )
-        batch = False
+    if batch and is_vertex_client(client):
+        resolved_bucket = batch_stylizer.resolve_gcs_bucket(client, gcs_bucket=gcs_bucket)
+        if resolved_bucket:
+            logging.info(f"Routing Vertex AI batch through GCS bucket gs://{resolved_bucket} (50% batch discount).")
+            gcs_bucket = resolved_bucket
+        else:
+            logging.warning(
+                "Vertex AI batch requested without a GCS bucket or GOOGLE_CLOUD_PROJECT. "
+                "Pass --gcs-bucket (or set OVERRIPE_GCS_BUCKET). Falling back to concurrent stylization."
+            )
+            batch = False
+
+    if max_budget_usd is not None:
+        pending_models = [f["stylizer_model_id"] for b in scene_buckets for f in b["need"]]
+        est_usd = estimate_images_cost_usd(pending_models, len(pending_models), is_batch=batch)
+        if est_usd > max_budget_usd:
+            raise ValueError(
+                f"Estimated run cost ${est_usd:.2f} USD for {len(pending_models)} uncached frame(s) "
+                f"exceeds --max-budget-usd ${max_budget_usd:.2f}. Reduce inputs or raise the cap."
+            )
+        logging.info(f"Budget check OK: est ${est_usd:.2f} USD <= cap ${max_budget_usd:.2f} USD ({len(pending_models)} uncached frames)")
 
     def sync(frames, model_id, description):
         return stylize_frames(
@@ -136,6 +153,7 @@ def stylize_scenes(
                     client, items, model_id=model_id, output_dir=stylized_dir, cache_dir=cache_dir,
                     session_dir=session_dir, temperature=temperature, top_p=top_p, top_k=top_k,
                     poll_interval=batch_poll_interval, max_wait_hours=batch_max_wait_hours, metrics=metrics,
+                    gcs_bucket=gcs_bucket,
                 )
                 # The batch response has no reliable per-request usage; bill per image at the batch rate.
                 for _ in got:

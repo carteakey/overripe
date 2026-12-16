@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.api_core import exceptions
 from google.genai import types
-from overripe.core.client import get_genai_client
+from overripe.core.client import client_for_model, get_genai_client
 from PIL import Image
 
 from overripe.core.catalog import (
@@ -26,6 +26,7 @@ from overripe.core.catalog import (
     model_cache_slug,
     model_label,
     normalize_image_grid_models,
+    supports_sampling_params,
 )
 from overripe.core.models import IMAGE_OUTPUT_PRICE, TOKEN_RATES, UsageMetrics
 
@@ -175,7 +176,8 @@ def generate_image(
                 }
                 if "fast" not in model_id:
                     config_kwargs["image_size"] = prompt.image_size
-                response = client.models.generate_images(
+                req_client = client_for_model(client, model_id)
+                response = req_client.models.generate_images(
                     model=model_id,
                     prompt=full_prompt,
                     config=types.GenerateImagesConfig(**config_kwargs),
@@ -186,12 +188,14 @@ def generate_image(
                     return {"status": "generated", "path": out_path}
             else:
                 api_model, variant_image_size = api_model_and_image_size(model_id)
+                req_client = client_for_model(client, api_model)
                 resolved_size = variant_image_size or prompt.image_size
                 gen_kwargs: Dict[str, Any] = {
                     "response_modalities": ["TEXT", "IMAGE"],
-                    "temperature": 0.7,
-                    "top_p": 0.95,
                 }
+                if supports_sampling_params(model_id):
+                    gen_kwargs["temperature"] = 0.7
+                    gen_kwargs["top_p"] = 0.95
                 img_cfg_kwargs: Dict[str, Any] = {}
                 if prompt.aspect_ratio:
                     img_cfg_kwargs["aspect_ratio"] = prompt.aspect_ratio
@@ -199,7 +203,7 @@ def generate_image(
                     img_cfg_kwargs["image_size"] = resolved_size
                 if img_cfg_kwargs:
                     gen_kwargs["image_config"] = types.ImageConfig(**img_cfg_kwargs)
-                response = client.models.generate_content(
+                response = req_client.models.generate_content(
                     model=api_model,
                     contents=[full_prompt],
                     config=types.GenerateContentConfig(**gen_kwargs),

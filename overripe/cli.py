@@ -8,6 +8,7 @@
   stills          a stills-only trailer from restyled images and the source audio
   sequence        a trailer from a numbered sequence of restyled frames
   audit           audit trailer still-frame sets and build contact sheets
+  imgcart         pull reserved personal photos from ImgCart or push stylized outputs back (private)
 
 `overripe <workflow> --help` for its options.
 """
@@ -25,6 +26,7 @@ WORKFLOWS = {
     "stills": "overripe.workflows.stills",
     "sequence": "overripe.workflows.sequence",
     "audit": "overripe.workflows.audit",
+    "imgcart": "overripe.workflows.imgcart",
 }
 
 

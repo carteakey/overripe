@@ -87,6 +87,50 @@ PRESETS = {
         "A warm, luminous 1990s Studio Ghibli 2D anime film scene where both characters and lush gouache-painted "
         "backgrounds move seamlessly together with soft painterly light and gentle ambient motion. " + DEFAULT_VIDEO,
     ),
+    # Gamification presets for personal photos, portraits, and environments.
+    "pixel-rpg": Style(
+        "pixel-rpg",
+        "Transform this entire photo into crisp, richly detailed 32-bit era JRPG pixel art "
+        "(classic Octopath Traveler / Chrono Trigger / high-craft indie pixel art aesthetic). "
+        "Render both subjects and the entire environment on a deliberate, readable pixel grid with clean dark-tinted "
+        "pixel outlines, hand-placed dithering, warm atmospheric lighting, and faithful likenesses and proportions. "
+        "No blurry anti-aliasing, no UI overlays, and no invented text. " + FAITHFUL,
+        "A crisp 32-bit era JRPG pixel-art scene with subtle idle breathing, gentle ambient pixel shimmer, and "
+        "faithful pixel-grid motion. " + DEFAULT_VIDEO,
+    ),
+    "mythic-hades": Style(
+        "mythic-hades",
+        "Repaint this entire image as dramatic hand-inked mythic action-RPG illustration art "
+        "(bold dark comic-ink contour lines, sharp angular cel-shaded shadows, rich jewel-tone highlights, "
+        "and painterly brushwork in the visual craft of Supergiant Games' Hades). "
+        "Keep every subject's exact likeness, posture, clothing, and setting; do not add UI frames or text. " + FAITHFUL,
+        "A dramatic hand-inked mythic action-RPG scene with crisp dark ink contours, rich jewel-tone light, "
+        "and subtle atmospheric motion. " + DEFAULT_VIDEO,
+    ),
+    "cozy-stardew": Style(
+        "cozy-stardew",
+        "Reimagine this entire image as a warm, charming 16-bit cozy indie RPG scene "
+        "(lively storybook pixel-painterly aesthetic with sunlit warm tones, inviting handcrafted textures, "
+        "expressive stylized character likenesses, and simplified cozy environmental detail). "
+        "No HUD, no text boxes, and no extra people or objects. " + FAITHFUL,
+        "A warm, sunlit 16-bit cozy indie RPG scene with gentle breeze and inviting ambient motion. " + DEFAULT_VIDEO,
+    ),
+    "ps2-cover": Style(
+        "ps2-cover",
+        "Transform this image into stylized early-2000s PS2-era cel-shaded / painterly action-adventure key art "
+        "(clean stylized shading, crisp graphic silhouette contrast, nostalgic console-era atmospheric colour grading, "
+        "and expressive hand-painted textures reminiscent of Wind Waker / Shadow of the Colossus / Persona cover art). "
+        "No logos, ratings badges, or box-art text. " + FAITHFUL,
+        "A stylized early-2000s console-era cel-shaded adventure scene with smooth atmospheric camera drift. " + DEFAULT_VIDEO,
+    ),
+    "trading-card": Style(
+        "trading-card",
+        "Repaint this image as full-bleed high-craft fantasy/RPG collectible card illustration art: "
+        "richly painted brushwork, crisp focal lighting on the main subject, deep atmospheric separation from the "
+        "background, and faithful likeness and wardrobe. Full-bleed artwork only: strictly NO card borders, "
+        "NO stat boxes, NO mana symbols, and NO text of any kind. " + FAITHFUL,
+        "A full-bleed painterly RPG card illustration with subtle dramatic lighting shimmer and gentle motion. " + DEFAULT_VIDEO,
+    ),
 }
 DEFAULT = "painterly"
 

@@ -1,13 +1,99 @@
 """Client factory for Google GenAI SDK supporting both Google AI Studio
 and Google Cloud Vertex AI (Gemini Enterprise Agent Platform).
 """
+import datetime
 import os
 import logging
+import subprocess
 from typing import Optional, Dict, Any, Tuple
 
 from google import genai
 from google.api_core import exceptions
+from google.auth.credentials import Credentials as GoogleAuthCredentials
 from google.genai import errors
+
+from overripe.core.catalog import default_vertex_location
+
+
+def is_vertex_client(client) -> bool:
+    """Return True when `client` is configured for Vertex AI without raising on bare doubles."""
+    return getattr(getattr(client, "_api_client", None), "vertexai", False) is True
+
+
+class GcloudAccessTokenCredentials(GoogleAuthCredentials):
+    """Lightweight Google Auth Credentials backed by `gcloud auth print-access-token`.
+
+    Used as a fallback for Vertex AI project/batch calls when Application Default Credentials
+    (ADC) are not configured on disk, while the local `gcloud` CLI is authenticated.
+    """
+
+    def __init__(self, account: Optional[str] = None):
+        super().__init__()
+        self._account = account
+
+    def refresh(self, request) -> None:
+        cmd = ["gcloud", "auth", "print-access-token"]
+        if self._account:
+            cmd.append(f"--account={self._account}")
+        token = subprocess.check_output(cmd, text=True, timeout=30).strip()
+        if not token:
+            raise RuntimeError("`gcloud auth print-access-token` returned an empty token.")
+        self.token = token
+        # Tokens live 60m; refresh conservatively at 45m.
+        self.expiry = datetime.datetime.utcnow() + datetime.timedelta(minutes=45)
+
+
+def _adc_file_exists() -> bool:
+    if os.getenv("GOOGLE_APPLICATION_CREDENTIALS"):
+        return os.path.exists(os.environ["GOOGLE_APPLICATION_CREDENTIALS"])
+    adc_default = os.path.expanduser("~/.config/gcloud/application_default_credentials.json")
+    return os.path.exists(adc_default)
+
+
+def _gcloud_available() -> bool:
+    import shutil
+    return shutil.which("gcloud") is not None
+
+
+def _try_gcloud_credentials() -> Optional[GoogleAuthCredentials]:
+    if not _gcloud_available():
+        return None
+    return GcloudAccessTokenCredentials(account=os.getenv("OVERRIPE_GCLOUD_ACCOUNT") or None)
+
+
+def client_for_model(client: genai.Client, model_id: str) -> genai.Client:
+    """Return a Vertex client pinned to the model's required location (e.g. `global` for NB3),
+    or the original `client` unchanged for AI Studio / already-matching locations / test doubles."""
+    if not is_vertex_client(client):
+        return client
+    api = getattr(client, "_api_client", None)
+    cur_loc = getattr(api, "location", None)
+    project = getattr(api, "project", None)
+    if not isinstance(project, str) or not project:
+        return client
+    target_loc = default_vertex_location(model_id)
+    if cur_loc == target_loc:
+        return client
+    # Cache per-location sibling clients on the parent client instance to reuse connections.
+    cache = getattr(client, "_vertex_location_clients", None)
+    if cache is None:
+        cache = {}
+        try:
+            setattr(client, "_vertex_location_clients", cache)
+        except Exception:
+            pass
+    if target_loc in cache:
+        return cache[target_loc]
+    creds = getattr(api, "_credentials", None)
+    sibling = genai.Client(
+        vertexai=True,
+        project=project,
+        location=target_loc,
+        credentials=creds,
+    )
+    cache[target_loc] = sibling
+    logging.info(f"Routing Vertex model {model_id} to location={target_loc} (project={project})")
+    return sibling
 
 
 def resolve_genai_config(
@@ -89,6 +175,7 @@ def resolve_genai_config(
             or gcp_cfg.get("api_key")
             or (config or {}).get("api_key")
             or os.getenv("VERTEX_API_KEY")
+            or os.getenv("GOOGLE_CLOUD_API_KEY")
             or ai_studio_key
         )
     else:
@@ -140,6 +227,12 @@ def get_genai_client(
                 raise FileNotFoundError(f"Service account credentials file not found: {res_creds_path}")
             from google.oauth2 import service_account
             auth_credentials = service_account.Credentials.from_service_account_file(res_creds_path)
+
+        if not auth_credentials and res_project and not _adc_file_exists():
+            gcloud_creds = _try_gcloud_credentials()
+            if gcloud_creds is not None:
+                logging.info("ADC file not found; using lazy `gcloud auth print-access-token` credentials for Vertex AI.")
+                auth_credentials = gcloud_creds
 
         logging.info(
             f"Initializing Google GenAI client with Google Cloud Vertex AI "

@@ -121,11 +121,17 @@ def run(argv=None) -> None:
             session_dir=base_dir, metrics=S.metrics, batch=S.batch, batch_poll_interval=S.batch_poll_interval,
             batch_max_wait_hours=S.batch_max_wait_hours, max_workers=S.max_workers, temperature=S.temperature,
             top_p=S.top_p, top_k=S.top_k, describe=S.describe, save_progress=save,
+            gcs_bucket=S.gcs_bucket, max_budget_usd=S.max_budget_usd,
         )
         gallery_path = write_gallery_html(
             base_dir, scenes, style_name=S.style.name, model_label_str=",".join(S.model_ids),
         )
         logging.info(f"Done: {len(done)} of {len(scenes)} images restyled -> {stylized_dir} (gallery: {gallery_path})")
+    S.metrics.record_to_ledger(
+        session_id=args.session_id or "",
+        workflow="images",
+        style=S.style.name,
+    )
     print(S.metrics)
 
 

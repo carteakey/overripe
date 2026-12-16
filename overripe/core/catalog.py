@@ -199,6 +199,20 @@ def api_model_and_image_size(model_id: str) -> Tuple[str, Optional[str]]:
     return model_id, None
 
 
+def supports_sampling_params(model_id: str) -> bool:
+    """Return False for models (like Nano Banana 3) that return HTTP 400 if temperature/topP/topK are sent."""
+    api_model, _ = api_model_and_image_size(model_id)
+    return api_model != "gemini-nano-banana-3"
+
+
+def default_vertex_location(model_id: str) -> str:
+    """Return the required Vertex AI location for a model when routing automatically."""
+    api_model, _ = api_model_and_image_size(model_id)
+    if api_model == "gemini-nano-banana-3" or api_model.startswith("gemini-3"):
+        return "global"
+    return "us-central1"
+
+
 def rotation_signature(model_ids: List[str]) -> str:
     if len(model_ids) == 1:
         return model_cache_slug(model_ids[0])

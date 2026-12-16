@@ -14,8 +14,13 @@ from tqdm import tqdm
 from typing import List, Optional
 
 from overripe.core.models import FrameInfo, UsageMetrics, QuotaExceededError
-from overripe.core.catalog import api_model_and_image_size, model_cache_slug, model_provider
-from overripe.core.client import get_genai_client
+from overripe.core.catalog import (
+    api_model_and_image_size,
+    model_cache_slug,
+    model_provider,
+    supports_sampling_params,
+)
+from overripe.core.client import client_for_model, get_genai_client, is_vertex_client
 from overripe.core import styles
 
 try:
@@ -43,13 +48,15 @@ def get_scene_description(client: genai.Client, frame_path: str, metrics: UsageM
         if frame_path.lower().endswith((".heic", ".heif")) and register_heif_opener is None:
             raise RuntimeError("HEIC input requires the `pillow-heif` package.")
         prompt = "Describe the main subjects, setting, and lighting in this image in one short sentence (max 15 words). Focus on what is visible."
+        desc_model = "gemini-3.8-flash" if is_vertex_client(client) else "gemini-3.1-flash-lite-preview"
+        desc_client = client_for_model(client, desc_model)
         with Image.open(frame_path) as image:
-            response = client.models.generate_content(
-                model="gemini-3.1-flash-lite-preview",
+            response = desc_client.models.generate_content(
+                model=desc_model,
                 contents=[prompt, image]
             )
         if metrics:
-            metrics.add_usage(response, "gemini-3.1-flash-lite-preview")
+            metrics.add_usage(response, desc_model)
             metrics.add_description()
         description = response.text.strip()
         logging.info(f"Generated scene description: {description}")
@@ -145,17 +152,19 @@ def process_single_frame(client: genai.Client, frame_info: FrameInfo, output_dir
                 }
 
             api_model, image_size = api_model_and_image_size(model_id)
+            req_client = client_for_model(client, api_model)
             config_kwargs = {
                 "response_modalities": ["TEXT", "IMAGE"],
-                "temperature": temperature,
-                "top_p": top_p,
-                "top_k": top_k,
-                "http_options": {"timeout": 60000},  # 60 seconds timeout
+                "http_options": {"timeout": 120000 if api_model == "gemini-nano-banana-3" else 60000},
             }
+            if supports_sampling_params(model_id):
+                config_kwargs["temperature"] = temperature
+                config_kwargs["top_p"] = top_p
+                config_kwargs["top_k"] = top_k
             if image_size:
                 config_kwargs["image_config"] = types.ImageConfig(image_size=image_size)
             with Image.open(input_path) as image:
-                response = client.models.generate_content(
+                response = req_client.models.generate_content(
                     model=api_model,
                     contents=[full_prompt, image],
                     config=types.GenerateContentConfig(**config_kwargs),

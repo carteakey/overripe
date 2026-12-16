@@ -18,6 +18,7 @@ TOKEN_RATES: Dict[str, Tuple[float, float]] = {
     "gemini-nano-banana-3-4k":        (1.50, 7.50),
     "gemini-nano-banana-3-8k":        (1.50, 7.50),
     "gemini-3-flash-preview":         (0.50, 3.00),
+    "gemini-3.8-flash":               (0.50, 3.00),
     "gemini-3.1-pro":                 (2.00, 12.00),
     "gemini-3.1-pro-preview":         (2.00, 12.00),
     "gpt-image-1.5":                  (5.00, 10.00),
@@ -213,6 +214,60 @@ class UsageMetrics:
         lines.append(f"Total Est. Cost: ${total_cost:.4f}")
         lines.append("=" * 44)
         return "\n".join(lines)
+
+
+    @property
+    def total_cost_usd(self) -> float:
+        return self._compute_cost()
+
+    def record_to_ledger(
+        self,
+        *,
+        session_id: str = "",
+        workflow: str = "overripe",
+        style: str = "",
+        ledger_path: Optional[str] = None,
+    ) -> Optional[str]:
+        """Append a single JSONL cost entry to the shared sprint spend ledger when billable work occurred."""
+        if self.total_images == 0 and self.total_videos == 0 and self.total_input_tokens == 0 and self.total_output_tokens == 0:
+            return None
+        import datetime, json, os
+        target = ledger_path or os.getenv("OVERRIPE_LEDGER_PATH") or os.path.expanduser(
+            "~/.local/state/vertex-sprint/ledger.jsonl"
+        )
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        cost_usd = round(self._compute_cost(), 6)
+        fx_cad = float(os.getenv("OVERRIPE_USD_TO_CAD", "1.387"))
+        entry = {
+            "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "source": "overripe",
+            "workflow": workflow,
+            "session_id": session_id,
+            "style": style,
+            "backend": self.backend or "",
+            "model_tier": self.model_tier,
+            "images_by_model": dict(self.images_by_model),
+            "videos_by_model": {k: dict(v) for k, v in self.videos_by_model.items()},
+            "tokens_by_model": {k: dict(v) for k, v in self.tokens.items()},
+            "est_cost_usd": cost_usd,
+            "est_cost_cad": round(cost_usd * fx_cad, 6),
+        }
+        with open(target, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+        return target
+
+
+def estimate_images_cost_usd(model_ids: List[str], count: int, *, is_batch: bool = False) -> float:
+    """Estimate total USD cost for `count` images spread round-robin across `model_ids`."""
+    if count <= 0 or not model_ids:
+        return 0.0
+    mult = BATCH_MULT if is_batch else 1.0
+    total = 0.0
+    for i in range(count):
+        m = model_ids[i % len(model_ids)]
+        rate = IMAGE_OUTPUT_PRICE.get(m, 0.0504)
+        total += rate * mult
+    return total
 
 
 class FrameInfo(TypedDict):

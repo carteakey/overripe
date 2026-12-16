@@ -387,6 +387,11 @@ def bootstrap_existing_assets() -> Dict[str, int]:
         "bhishma": ("Bosses & Legends", None),
         "drona": ("Bosses & Legends", None),
         "karna": ("Bosses & Legends", None),
+        "bhima": ("Pandava Camp & Allies", None),
+        "yudhishthira": ("Pandava Camp & Allies", None),
+        "abhimanyu": ("Pandava Camp & Allies", None),
+        "shikhandi": ("Pandava Camp & Allies", None),
+        "chariot-commander": ("Combat Archetypes", None),
     }
     for char_dir in sorted((dawns_root / "art/characters").iterdir()):
         cfg_file = char_dir / "character.json"

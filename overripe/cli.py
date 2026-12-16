@@ -9,6 +9,7 @@
   sequence        a trailer from a numbered sequence of restyled frames
   audit           audit trailer still-frame sets and build contact sheets
   imgcart         pull reserved personal photos from ImgCart or push stylized outputs back (private)
+  foundry         run the Asset Foundry review dashboard, manifests, spend monitor, and Batch 1K waves
 
 `overripe <workflow> --help` for its options.
 """
@@ -27,6 +28,7 @@ WORKFLOWS = {
     "sequence": "overripe.workflows.sequence",
     "audit": "overripe.workflows.audit",
     "imgcart": "overripe.workflows.imgcart",
+    "foundry": "overripe.workflows.foundry",
 }
 
 

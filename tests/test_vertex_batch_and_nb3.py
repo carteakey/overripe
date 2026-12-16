@@ -317,5 +317,39 @@ class TestImgCartSync(unittest.TestCase):
                 self.assertEqual(r2["skipped"], 3)
 
 
+class TestFoundryPackage(unittest.TestCase):
+    def test_register_and_winner_uniqueness(self):
+        from pathlib import Path
+        from overripe.foundry import registry
+
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            img1 = tmp / "a.png"
+            img2 = tmp / "b.png"
+            Image.new("RGB", (16, 16), "red").save(img1)
+            Image.new("RGB", (16, 16), "blue").save(img2)
+
+            with patch.object(registry, "STATE_DIR", tmp), \
+                 patch.object(registry, "MANIFEST_DIR", tmp / "manifests"), \
+                 patch.object(registry, "REVIEWS_PATH", tmp / "reviews.json"), \
+                 patch.object(registry, "EVENTS_PATH", tmp / "events.jsonl"):
+                v1 = registry.register_variant(
+                    project="18-dawns", asset_id="18D-PROP-TEST", category="prop",
+                    name="Test Prop", path=str(img1),
+                )
+                v2 = registry.register_variant(
+                    project="18-dawns", asset_id="18D-PROP-TEST", category="prop",
+                    name="Test Prop", path=str(img2),
+                )
+                self.assertEqual(v1["variant_id"], "18D-PROP-TEST-v01")
+                self.assertEqual(v2["variant_id"], "18D-PROP-TEST-v02")
+                registry.save_review("18D-PROP-TEST", v1["variant_id"], "winner", project="18-dawns")
+                registry.save_review("18D-PROP-TEST", v2["variant_id"], "winner", project="18-dawns")
+                revs = registry.load_reviews()
+                # Selecting a new winner demotes the previous winner to approved
+                self.assertEqual(revs[v1["variant_id"]]["status"], "approved")
+                self.assertEqual(revs[v2["variant_id"]]["status"], "winner")
+
+
 if __name__ == "__main__":
     unittest.main()

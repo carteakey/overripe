@@ -68,7 +68,7 @@ def _log_batch_ledger(
     return est_usd
 
 
-def run_wave(spec_path: Path, poll_interval: int = 30) -> None:
+def run_wave(spec_path: Path, poll_interval: int = 30, resume: bool = False) -> None:
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     wave_name = spec["wave_name"]
     project = spec["project"]
@@ -116,21 +116,27 @@ def run_wave(spec_path: Path, poll_interval: int = 30) -> None:
             }
             f.write(json.dumps(line) + "\n")
 
-    tag = f"{re.sub(r'[^a-zA-Z0-9_-]+', '_', wave_name)}_{int(time.time())}"
-    in_uri = f"gs://{BUCKET}/foundry/{tag}/input.jsonl"
-    out_uri = f"gs://{BUCKET}/foundry/{tag}/output/"
-    subprocess.check_call(["gcloud", "storage", "cp", "--quiet", str(jsonl_path), in_uri])
-
-    client = get_genai_client(use_vertexai=True, project=PROJECT, location="global")
-    job = client.batches.create(
-        model="gemini-nano-banana-3",
-        src=in_uri,
-        config={"dest": out_uri, "display_name": f"foundry-{tag[:48]}"},
-    )
-    job_name = job.name
     meta_path = work_dir / "job.json"
-    meta_path.write_text(json.dumps({"job_name": job_name, "in_uri": in_uri, "out_uri": out_uri, "count": len(items)}, indent=2))
-    print(f"[{wave_name}] Submitted {len(items)} variants -> {job_name}", flush=True)
+    client = get_genai_client(use_vertexai=True, project=PROJECT, location="global")
+    if resume and meta_path.exists():
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        job_name = meta["job_name"]
+        out_uri = meta["out_uri"]
+        print(f"[{wave_name}] Resuming existing job -> {job_name} ({meta.get('count', len(items))} variants)", flush=True)
+    else:
+        tag = f"{re.sub(r'[^a-zA-Z0-9_-]+', '_', wave_name)}_{int(time.time())}"
+        in_uri = f"gs://{BUCKET}/foundry/{tag}/input.jsonl"
+        out_uri = f"gs://{BUCKET}/foundry/{tag}/output/"
+        subprocess.check_call(["gcloud", "storage", "cp", "--quiet", str(jsonl_path), in_uri])
+
+        job = client.batches.create(
+            model="gemini-nano-banana-3",
+            src=in_uri,
+            config={"dest": out_uri, "display_name": f"foundry-{tag[:48]}"},
+        )
+        job_name = job.name
+        meta_path.write_text(json.dumps({"job_name": job_name, "in_uri": in_uri, "out_uri": out_uri, "count": len(items)}, indent=2))
+        print(f"[{wave_name}] Submitted {len(items)} variants -> {job_name}", flush=True)
 
     while True:
         time.sleep(poll_interval)
@@ -228,12 +234,13 @@ def run_wave(spec_path: Path, poll_interval: int = 30) -> None:
     print(f"[{wave_name}] COMPLETE: {saved}/{len(items)} saved ({failed} failed), est ${est_usd:.4f} USD (~${est_usd*1.387:.4f} CAD)", flush=True)
 
 
-def main() -> None:
+def main(argv=None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("spec", help="Path to wave JSON spec.")
     ap.add_argument("--poll-interval", type=int, default=30)
-    args = ap.parse_args()
-    run_wave(Path(args.spec), poll_interval=args.poll_interval)
+    ap.add_argument("--resume", action="store_true", help="Resume polling & harvesting an existing job.json instead of resubmitting.")
+    args = ap.parse_args(argv)
+    run_wave(Path(args.spec), poll_interval=args.poll_interval, resume=args.resume)
 
 
 if __name__ == "__main__":

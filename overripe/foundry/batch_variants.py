@@ -140,7 +140,13 @@ def run_wave(spec_path: Path, poll_interval: int = 30, resume: bool = False) -> 
 
     while True:
         time.sleep(poll_interval)
-        j = client.batches.get(name=job_name)
+        try:
+            j = client.batches.get(name=job_name)
+        except Exception as exc:
+            print(f"[{wave_name} {time.strftime('%H:%M:%S')}] poll error (refreshing client): {str(exc)[:180]}", flush=True)
+            time.sleep(5)
+            client = get_genai_client(use_vertexai=True, project=PROJECT, location="global")
+            continue
         st = j.state.name if hasattr(j.state, "name") else str(j.state)
         print(f"[{wave_name} {time.strftime('%H:%M:%S')}] state={st}", flush=True)
         if st in ("JOB_STATE_SUCCEEDED", "JOB_STATE_PARTIALLY_SUCCEEDED", "JOB_STATE_FAILED", "JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED"):

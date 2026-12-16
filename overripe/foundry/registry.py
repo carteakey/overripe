@@ -125,6 +125,7 @@ def register_variant(
     external_url: str = "",
     svg_path: str = "",
     default_status: Optional[str] = None,
+    pixel_art: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Idempotently register an asset and variant by file path or variant_id."""
     if project not in VALID_PROJECTS:
@@ -157,12 +158,13 @@ def register_variant(
             asset["tags"] = sorted(set(asset.get("tags", [])) | set(tags))
 
     variants: List[Dict[str, Any]] = asset.setdefault("variants", [])
-    existing = next((v for v in variants if v.get("path") == abs_path), None)
     if variant:
         vid = f"{asset_id}-{variant}" if not variant.startswith(asset_id) else variant
+        existing = next((v for v in variants if v.get("variant_id") == vid), None)
         if existing is None:
-            existing = next((v for v in variants if v.get("variant_id") == vid), None)
+            existing = next((v for v in variants if v.get("path") == abs_path), None)
     else:
+        existing = next((v for v in variants if v.get("path") == abs_path), None)
         if existing is not None:
             vid = existing["variant_id"]
         else:
@@ -192,6 +194,8 @@ def register_variant(
         "prompt": prompt,
         "created_at": existing.get("created_at") if existing else _now_iso(),
     }
+    if pixel_art is not None:
+        rec["pixel_art"] = bool(pixel_art)
     if existing is not None:
         existing.update(rec)
     else:
@@ -236,27 +240,124 @@ def bootstrap_existing_assets() -> Dict[str, int]:
     counts = {"18-dawns": 0, "k-squared": 0, "overripe": 0}
     dawns_root = Path("/home/kchauhan/repos/18-dawns")
 
-    # 1. 18 Dawns Characters (including Arjuna reference + Line Archer + Gate-0 cast!)
-    arjuna_sheet = dawns_root / "art/characters/arjuna-dawn/nb3-v1/poses.png"
-    if arjuna_sheet.exists():
-        prompt_f = dawns_root / "art/characters/arjuna-dawn/nb3-v1/prompt.txt"
+    # 1. 18 Dawns Pixel-Art Assets (Canonical 84px Arjuna Sash Build + Palette-Quantized Cast + Animations)
+    from overripe.foundry.pixel_previews import build_18dawns_pixel_previews
+
+    px = build_18dawns_pixel_previews(dawns_root=dawns_root)
+
+    # Canonical Arjuna (Settled 84px Pixel Art — Sash / wind build)
+    arjuna_turn_gif = px.get("arjuna_turn_gif")
+    arjuna_turn_strip = px.get("arjuna_turn_strip")
+    arjuna_turn_all = dawns_root / "art/pixel/practice-v1/turn-84.png"
+    arjuna_raw = dawns_root / "art/characters/arjuna-dawn/nb3-v1/poses.png"
+    prompt_f = dawns_root / "art/characters/arjuna-dawn/nb3-v1/prompt.txt"
+    arjuna_prompt = prompt_f.read_text(encoding="utf-8").strip()[:600] if prompt_f.exists() else ""
+
+    if arjuna_turn_gif and arjuna_turn_gif.exists():
         register_variant(
             project="18-dawns",
             asset_id="18D-CHAR-ARJUNA",
             category="character",
-            name="Arjuna (Reference Turnaround)",
+            name="Arjuna (Canonical 84px Pixel Art — Sash Build)",
             series="Hero & Movement Reference",
-            path=str(arjuna_sheet),
+            path=str(arjuna_turn_gif),
             variant="v01",
-            label="v01 — Canonical NB3 Turnaround",
-            model="gemini-nano-banana-3-2k",
-            cost_usd=0.0504,
-            prompt=prompt_f.read_text(encoding="utf-8").strip()[:600] if prompt_f.exists() else "",
-            tags=["hero", "canonical", "rgba"],
+            label="v01 — Settled 84px Pixel Turnaround (Sash Build)",
+            model="pixelcore-84px",
+            cost_usd=0.0,
+            prompt="Settled canonical 84px pixelated Arjuna (Sash / wind build) quantized to the 44-color Kurukshetra field palette.",
+            tags=["hero", "canonical", "pixel-art", "84px", "rgba"],
             external_url="https://yeti-cachy.llama-alnair.ts.net:8231/practice.html",
             default_status="winner",
+            pixel_art=True,
         )
         counts["18-dawns"] += 1
+    if arjuna_turn_strip and arjuna_turn_strip.exists():
+        register_variant(
+            project="18-dawns",
+            asset_id="18D-CHAR-ARJUNA",
+            category="character",
+            name="Arjuna (Canonical 84px Pixel Art — Sash Build)",
+            series="Hero & Movement Reference",
+            path=str(arjuna_turn_strip),
+            variant="v02",
+            label="v02 — 84px 4-Dir Turnaround Strip (Sash)",
+            kind="spritesheet",
+            frames=4,
+            fps=3,
+            model="pixelcore-84px",
+            cost_usd=0.0,
+            tags=["hero", "canonical", "pixel-art", "84px"],
+            external_url="https://yeti-cachy.llama-alnair.ts.net:8231/practice.html",
+            pixel_art=True,
+        )
+        counts["18-dawns"] += 1
+    if arjuna_turn_all.exists():
+        register_variant(
+            project="18-dawns",
+            asset_id="18D-CHAR-ARJUNA",
+            category="character",
+            name="Arjuna (Canonical 84px Pixel Art — Sash Build)",
+            series="Hero & Movement Reference",
+            path=str(arjuna_turn_all),
+            variant="v03",
+            label="v03 — 4-Build Pixel Comparison (Orig/Lean/Prince/Sash)",
+            model="pixelcore-84px",
+            cost_usd=0.0,
+            tags=["hero", "pixel-art", "84px"],
+            external_url="https://yeti-cachy.llama-alnair.ts.net:8231/practice.html",
+            pixel_art=True,
+        )
+        counts["18-dawns"] += 1
+    if arjuna_raw.exists():
+        register_variant(
+            project="18-dawns",
+            asset_id="18D-CHAR-ARJUNA",
+            category="character",
+            name="Arjuna (Canonical 84px Pixel Art — Sash Build)",
+            series="Hero & Movement Reference",
+            path=str(arjuna_raw),
+            variant="v04",
+            label="v04 — Legacy Raw 2K NB3 Source (pre-pixelization)",
+            model="gemini-nano-banana-3-2k",
+            cost_usd=0.0504,
+            prompt=arjuna_prompt,
+            tags=["hero", "source-ref"],
+            external_url="https://yeti-cachy.llama-alnair.ts.net:8231/practice.html",
+            pixel_art=False,
+        )
+        counts["18-dawns"] += 1
+
+    # Arjuna Settled 84px Pixel Animations (Walk, Sprint, Jump, Ready, Brake + full atlas)
+    arjuna_anim_variants = [
+        ("v01", "arjuna_walk_profile_gif", "v01 — Walk Cycle (Profile · 6f · 84px Pixel)", "approved"),
+        ("v02", "arjuna_walk_near_gif", "v02 — Walk Cycle (Near 3/4 · 6f · 84px Pixel)", None),
+        ("v03", "arjuna_sprint_profile_gif", "v03 — Sprint Cycle (Profile · 6f · 84px Pixel)", None),
+        ("v04", "arjuna_jump_profile_gif", "v04 — Jump Arc (Profile · 7f · 84px Pixel)", None),
+        ("v05", "arjuna_ready_near_gif", "v05 — Combat Ready Stance (Near 3/4 · 4f · 84px)", None),
+        ("v06", "arjuna_brake_profile_gif", "v06 — Braking Slide (Profile · 4f · 84px)", None),
+    ]
+    for vcode, key, vlabel, def_st in arjuna_anim_variants:
+        p = px.get(key)
+        if p and p.exists():
+            register_variant(
+                project="18-dawns",
+                asset_id="18D-ANIM-ARJUNA-PRACTICE",
+                category="spritesheet",
+                name="Arjuna Settled Pixel Animations (84px Sash)",
+                series="Hero & Movement Reference",
+                path=str(p),
+                variant=vcode,
+                label=vlabel,
+                kind="image",
+                model="pixelcore-84px",
+                cost_usd=0.0,
+                tags=["hero", "pixel-art", "84px", "animated"],
+                external_url="https://yeti-cachy.llama-alnair.ts.net:8231/practice.html",
+                default_status=def_st,
+                pixel_art=True,
+            )
+            counts["18-dawns"] += 1
 
     arjuna_moves = dawns_root / "art/pixel/practice-v1/moves-84.png"
     if arjuna_moves.exists():
@@ -264,17 +365,17 @@ def bootstrap_existing_assets() -> Dict[str, int]:
             project="18-dawns",
             asset_id="18D-ANIM-ARJUNA-PRACTICE",
             category="spritesheet",
-            name="Arjuna Motion Atlas (84 px)",
+            name="Arjuna Settled Pixel Animations (84px Sash)",
             series="Hero & Movement Reference",
             path=str(arjuna_moves),
-            variant="v01",
-            label="v01 — 5-Dir Motion Atlas (84 px)",
+            variant="v07",
+            label="v07 — Full 32-Row 5-Dir Motion Atlas (84px)",
             kind="image",
-            model="pixelcore-imported",
+            model="pixelcore-84px",
             cost_usd=0.0,
-            tags=["hero", "atlas", "84px"],
-            external_url="https://yeti-cachy.llama-alnair.ts.net:8231/",
-            default_status="approved",
+            tags=["hero", "atlas", "pixel-art", "84px"],
+            external_url="https://yeti-cachy.llama-alnair.ts.net:8231/practice.html",
+            pixel_art=True,
         )
         counts["18-dawns"] += 1
 
@@ -302,50 +403,198 @@ def bootstrap_existing_assets() -> Dict[str, int]:
             txt = char_dir / f"{clip_name}.txt"
             prompt_text = txt.read_text(encoding="utf-8").strip() if txt.exists() else cfg.get("identity", "")
             n_frames = len(clip.get("poses") or [1])
-            register_variant(
-                project="18-dawns",
-                asset_id=asset_id if clip_name == "idle" else f"18D-ANIM-{cid.upper()}-{clip_name.upper()}",
-                category="character" if clip_name == "idle" else "spritesheet",
-                name=cfg.get("name", cid) if clip_name == "idle" else f"{cfg.get('name', cid)} — {clip_name}",
-                series=series,
-                path=str(png),
-                variant="v01",
-                label=f"v01 — {clip.get('view', 'Front right')} ({clip_name})",
-                kind="spritesheet" if n_frames > 1 else "image",
-                frames=n_frames,
-                fps=8,
-                model="gemini-nano-banana-3-2k",
-                cost_usd=0.0504,
-                prompt=prompt_text,
-                tags=["humanoid", "rgba", clip_name, "gate-0"],
-                external_url=f"https://yeti-cachy.llama-alnair.ts.net:8231/#roster/{cid}",
-                default_status=def_st if clip_name == "idle" else None,
+            aid = asset_id if clip_name == "idle" else f"18D-ANIM-{cid.upper()}-{clip_name.upper()}"
+            cat = "character" if clip_name == "idle" else "spritesheet"
+            disp_name = (
+                f"{cfg.get('name', cid)} (84px Pixel)"
+                if clip_name == "idle"
+                else f"{cfg.get('name', cid)} — {clip_name} (84px Pixel)"
             )
-            counts["18-dawns"] += 1
+            ext_url = f"https://yeti-cachy.llama-alnair.ts.net:8231/#roster/{cid}"
 
-    # 18 Dawns POC backgrounds, concepts, and stacked props
+            if clip_name == "idle":
+                px_idle = px.get(f"char_{cid}_idle")
+                if px_idle and px_idle.exists():
+                    register_variant(
+                        project="18-dawns",
+                        asset_id=aid,
+                        category=cat,
+                        name=disp_name,
+                        series=series,
+                        path=str(px_idle),
+                        variant="v01",
+                        label=f"v01 — 84px Pixel Game Sprite ({clip.get('view', 'Front right')})",
+                        kind="image",
+                        model="pixelcore-84px (from nb3-2k)",
+                        cost_usd=0.0504,
+                        prompt=prompt_text,
+                        tags=["humanoid", "pixel-art", "84px", "rgba", "gate-0"],
+                        external_url=ext_url,
+                        default_status=def_st,
+                        pixel_art=True,
+                    )
+                    counts["18-dawns"] += 1
+                    register_variant(
+                        project="18-dawns",
+                        asset_id=aid,
+                        category=cat,
+                        name=disp_name,
+                        series=series,
+                        path=str(png),
+                        variant="v02",
+                        label="v02 — Raw 2K NB3 Source (pre-pixelization)",
+                        kind="image",
+                        model="gemini-nano-banana-3-2k",
+                        cost_usd=0.0,
+                        prompt=prompt_text,
+                        tags=["humanoid", "source-ref", "gate-0"],
+                        external_url=ext_url,
+                        pixel_art=False,
+                    )
+                    counts["18-dawns"] += 1
+                else:
+                    register_variant(
+                        project="18-dawns",
+                        asset_id=aid,
+                        category=cat,
+                        name=cfg.get("name", cid),
+                        series=series,
+                        path=str(png),
+                        variant="v01",
+                        label=f"v01 — {clip.get('view', 'Front right')} ({clip_name})",
+                        kind="image",
+                        model="gemini-nano-banana-3-2k",
+                        cost_usd=0.0504,
+                        prompt=prompt_text,
+                        tags=["humanoid", "rgba", clip_name, "gate-0"],
+                        external_url=ext_url,
+                        default_status=def_st,
+                        pixel_art=False,
+                    )
+                    counts["18-dawns"] += 1
+            else:
+                px_gif = px.get(f"char_{cid}_{clip_name}_gif")
+                px_strip = px.get(f"char_{cid}_{clip_name}_strip")
+                if px_gif and px_gif.exists():
+                    register_variant(
+                        project="18-dawns",
+                        asset_id=aid,
+                        category=cat,
+                        name=disp_name,
+                        series=series,
+                        path=str(px_gif),
+                        variant="v01",
+                        label=f"v01 — 84px Pixel Animation ({n_frames}f · 60Hz game timing)",
+                        kind="image",
+                        model="pixelcore-84px (from nb3-2k)",
+                        cost_usd=0.0504,
+                        prompt=prompt_text,
+                        tags=["humanoid", "pixel-art", "84px", "animated", clip_name],
+                        external_url=ext_url,
+                        pixel_art=True,
+                    )
+                    counts["18-dawns"] += 1
+                if px_strip and px_strip.exists():
+                    register_variant(
+                        project="18-dawns",
+                        asset_id=aid,
+                        category=cat,
+                        name=disp_name,
+                        series=series,
+                        path=str(px_strip),
+                        variant="v02",
+                        label=f"v02 — 84px Pixel Sprite Strip ({n_frames}f)",
+                        kind="spritesheet",
+                        frames=n_frames,
+                        fps=8,
+                        model="pixelcore-84px",
+                        cost_usd=0.0,
+                        prompt=prompt_text,
+                        tags=["humanoid", "pixel-art", "84px", clip_name],
+                        external_url=ext_url,
+                        pixel_art=True,
+                    )
+                    counts["18-dawns"] += 1
+                register_variant(
+                    project="18-dawns",
+                    asset_id=aid,
+                    category=cat,
+                    name=disp_name,
+                    series=series,
+                    path=str(png),
+                    variant="v03" if (px_gif and px_gif.exists()) else "v01",
+                    label=f"v03 — Raw 2K NB3 Source Strip ({n_frames}f, pre-pixelization)" if (px_gif and px_gif.exists()) else f"v01 — {clip_name}",
+                    kind="spritesheet" if n_frames > 1 else "image",
+                    frames=n_frames,
+                    fps=8,
+                    model="gemini-nano-banana-3-2k",
+                    cost_usd=0.0 if (px_gif and px_gif.exists()) else 0.0504,
+                    prompt=prompt_text,
+                    tags=["humanoid", "source-ref", clip_name],
+                    external_url=ext_url,
+                    pixel_art=False,
+                )
+                counts["18-dawns"] += 1
+
+    # 18 Dawns Pixel Field Environments & Stacked Props (pixel-first + POC refs)
+    field_dir = dawns_root / "art/pixel/field-v1"
     iso_dir = dawns_root / "art/poc/iso"
-    for fname, aid, cat, title, series in [
-        ("kurukshetra_iso_ground.png", "18D-BG-KURUKSHETRA-ISO", "background", "Kurukshetra Elevated Oblique Ground", "Battlefield Environments"),
-        ("chariot_44_slices.png", "18D-PROP-CHARIOT-STACK", "prop", "War Chariot Sprite Stack (44 slices)", "Vehicles & Props"),
-        ("silent_standard_slices.png", "18D-PROP-SILENT-STANDARD", "prop", "Silent Standard Sprite Stack", "Vehicles & Props"),
+    for px_file, poc_file, aid, cat, title, series in [
+        (field_dir / "ground.png", iso_dir / "kurukshetra_iso_ground.png", "18D-BG-KURUKSHETRA-ISO", "background", "Kurukshetra Field Ground (Pixel)", "Battlefield Environments"),
+        (field_dir / "chariot.png", iso_dir / "chariot_44_slices.png", "18D-PROP-CHARIOT-STACK", "prop", "War Chariot Sprite Stack (Pixel)", "Vehicles & Props"),
+        (None, iso_dir / "silent_standard_slices.png", "18D-PROP-SILENT-STANDARD", "prop", "Silent Standard Sprite Stack", "Vehicles & Props"),
     ]:
-        p = iso_dir / fname
-        if p.exists():
+        if px_file and px_file.exists():
             register_variant(
                 project="18-dawns",
                 asset_id=aid,
                 category=cat,
                 name=title,
                 series=series,
-                path=str(p),
+                path=str(px_file),
                 variant="v01",
-                label="v01 — POC Baseline",
+                label="v01 — Pixel Field-v1 Game Asset",
+                model="pixelcore",
+                cost_usd=0.0,
+                tags=["pixel-art", "field-v1", cat],
+                pixel_art=True,
+            )
+            counts["18-dawns"] += 1
+        if poc_file and poc_file.exists():
+            vcode = "v02" if (px_file and px_file.exists()) else "v01"
+            register_variant(
+                project="18-dawns",
+                asset_id=aid,
+                category=cat,
+                name=title,
+                series=series,
+                path=str(poc_file),
+                variant=vcode,
+                label=f"{vcode} — Raw POC Source",
                 model="gemini-nano-banana-3-2k",
                 cost_usd=0.0504,
                 tags=["poc", cat],
+                pixel_art=False,
             )
             counts["18-dawns"] += 1
+
+    field_review = field_dir / "review.png"
+    if field_review.exists():
+        register_variant(
+            project="18-dawns",
+            asset_id="18D-BG-KURUKSHETRA-ISO",
+            category="background",
+            name="Kurukshetra Field Ground (Pixel)",
+            series="Battlefield Environments",
+            path=str(field_review),
+            variant="v03",
+            label="v03 — Field-v1 Live Scene Composition (Arjuna + Chariot)",
+            model="pixelcore",
+            cost_usd=0.0,
+            tags=["pixel-art", "field-v1", "scene-comp"],
+            pixel_art=True,
+        )
+        counts["18-dawns"] += 1
 
     for idx, fname in enumerate(["Generated image 1.png", "Generated image 1 (1).png"], start=1):
         p = dawns_root / fname
@@ -358,10 +607,11 @@ def bootstrap_existing_assets() -> Dict[str, int]:
                 series="Concept Art & Key Art",
                 path=str(p),
                 variant=f"v{idx:02d}",
-                label=f"v{idx:02d} — Key Art Study",
+                label=f"v{idx:02d} — Key Art Study (Painterly Concept)",
                 model="reference",
                 cost_usd=0.0,
                 tags=["concept", "key-art", "souls-snyder"],
+                pixel_art=False,
             )
             counts["18-dawns"] += 1
 

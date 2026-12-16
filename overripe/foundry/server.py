@@ -187,6 +187,15 @@ DASHBOARD_HTML = r"""<!doctype html>
     background-color: #1c1f2b;
   }
   .thumb-wrap img { max-width: 100%; max-height: 100%; object-fit: contain; image-rendering: auto; }
+  .thumb-wrap img.pixelated {
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    max-width: 96%;
+    max-height: 92%;
+    height: auto;
+    width: auto;
+  }
+  .thumb-wrap img.pixelated.tall-px { height: 88%; width: auto; }
   .badge {
     position: absolute; top: 8px; right: 8px; font-size: 11px; font-weight: 700;
     padding: 3px 8px; border-radius: 99px; text-transform: uppercase; letter-spacing: 0.4px;
@@ -234,8 +243,10 @@ DASHBOARD_HTML = r"""<!doctype html>
     display: flex; align-items: center; justify-content: center; overflow: auto; padding: 16px; position: relative;
   }
   .lb-stage img.fit { max-width: 100%; max-height: 100%; object-fit: contain; }
-  .lb-stage img.px84 { height: 84px; width: auto; image-rendering: pixelated; }
-  .lb-stage img.px168 { height: 168px; width: auto; image-rendering: pixelated; }
+  .lb-stage img.pixelated { image-rendering: pixelated; image-rendering: crisp-edges; }
+  .lb-stage img.px84 { height: 84px; width: auto; image-rendering: pixelated; image-rendering: crisp-edges; }
+  .lb-stage img.px168 { height: 168px; width: auto; image-rendering: pixelated; image-rendering: crisp-edges; }
+  .lb-stage img.px252 { height: 252px; width: auto; image-rendering: pixelated; image-rendering: crisp-edges; }
   .lb-stage img.native { max-width: none; max-height: none; }
   .lb-foot {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
@@ -290,6 +301,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       <button class="pill" data-zoom="fit">Fit</button>
       <button class="pill" data-zoom="px84">84px Game Scale</button>
       <button class="pill" data-zoom="px168">2× (168px)</button>
+      <button class="pill" data-zoom="px252">3× Crisp (252px)</button>
       <button class="pill" data-zoom="native">1:1 Native</button>
       <button class="pill" id="lbSvgToggle" style="display:none">Inspect SVG Layers</button>
       <button class="pill" id="lbClose">Close (Esc)</button>
@@ -423,16 +435,26 @@ function renderAssets() {
   });
 }
 
+function isPixelArt(a, v) {
+  if (typeof v.pixel_art === 'boolean') return v.pixel_art;
+  const p = (v.path || '').toLowerCase();
+  const tags = (a.tags || []).map(t => t.toLowerCase());
+  return tags.includes('pixel-art') || tags.includes('84px') || p.includes('/art/pixel/') || p.includes('/pixel_previews/') || /-(84|144)\.(png|gif)$/.test(p);
+}
+
 function renderVariantCard(a, v) {
   const st = v.review.status || 'pending';
   const imgUrl = '/file?path=' + encodeURIComponent(v.path);
-  const kindTag = v.kind === 'svg' ? 'SVG LAYERS' : (v.frames > 1 ? `SHEET · ${v.frames}f` : '');
+  const px = isPixelArt(a, v);
+  const isAnimGif = (v.path || '').toLowerCase().endsWith('.gif');
+  const kindTag = v.kind === 'svg' ? 'SVG LAYERS' : (isAnimGif ? (px ? 'PIXEL ANIM' : 'ANIM GIF') : (v.frames > 1 ? `SHEET · ${v.frames}f` : (px ? 'PIXEL ART' : '')));
+  const imgCls = px ? ((v.height > 0 && v.height <= 260 && v.width <= v.height * 2.2) ? 'pixelated tall-px' : 'pixelated') : '';
   return `
     <div class="vcard st-${esc(st)}">
       <div class="thumb-wrap" data-aid="${esc(a.id)}" data-vid="${esc(v.variant_id)}">
         ${kindTag ? `<span class="kind-badge">${esc(kindTag)}</span>` : ''}
         <span class="badge b-${esc(st)}">${st==='winner'?'★ winner':esc(st)}</span>
-        <img src="${imgUrl}" loading="lazy" alt="${esc(v.variant_id)}">
+        <img class="${imgCls}" src="${imgUrl}" loading="lazy" alt="${esc(v.variant_id)}">
       </div>
       <div class="vbody">
         <div class="vid-row">
@@ -482,6 +504,7 @@ async function openLightbox(aid, vid) {
   if (!a || !v) return;
   STATE.lb = { asset_id: aid, variant_id: vid, project: a.project };
   STATE.svgMode = false;
+  STATE.zoom = (isPixelArt(a, v) && v.height > 0 && v.height <= 260) ? 'px252' : 'fit';
   document.getElementById('lbId').textContent = v.variant_id;
   document.getElementById('lbTitle').textContent = `${a.name} — ${v.label}`;
   document.getElementById('lbMeta').textContent = `${v.width}×${v.height} · ${v.model} · $${(v.cost_usd||0).toFixed(3)}`;
@@ -544,14 +567,14 @@ async function renderLightboxStage(a, v) {
           <span class="vmeta" id="spFrame">Frame 1/${v.frames}</span>
           <label class="vmeta">FPS: <input id="spFps" type="range" min="1" max="24" value="${v.fps||8}"></label>
         </div>
-        <img src="${imgUrl}" style="max-height:110px;max-width:90vw;opacity:0.85;border:1px solid var(--border);border-radius:6px">
+        <img class="${isPixelArt(a, v) ? 'pixelated' : ''}" src="${imgUrl}" style="max-height:110px;max-width:90vw;opacity:0.85;border:1px solid var(--border);border-radius:6px">
       </div>`;
     const img = new Image();
     img.src = imgUrl;
     img.onload = () => {
       const fw = Math.floor(img.width / v.frames), fh = img.height;
       const canvas = document.getElementById('sheetCanvas');
-      const scale = Math.min(2, Math.max(1, Math.floor(360 / fh)));
+      const scale = Math.min(4, Math.max(1, Math.floor(320 / fh)));
       canvas.width = fw * scale; canvas.height = fh * scale;
       const ctx = canvas.getContext('2d');
       ctx.imageSmoothingEnabled = false;
@@ -575,7 +598,8 @@ async function renderLightboxStage(a, v) {
     return;
   }
 
-  stage.innerHTML = `<img class="${STATE.zoom}" src="${imgUrl}" alt="${esc(v.variant_id)}">`;
+  const pxCls = isPixelArt(a, v) ? ' pixelated' : '';
+  stage.innerHTML = `<img class="${STATE.zoom}${pxCls}" src="${imgUrl}" alt="${esc(v.variant_id)}">`;
 }
 
 function closeLightbox() {

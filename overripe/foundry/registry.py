@@ -303,14 +303,47 @@ def _infer_parent_and_slot(asset: Dict[str, Any], known_ids: Dict[str, Dict[str,
     return "", slot, derived
 
 
+
+def _load_18dawns_code_map() -> Dict[str, str]:
+    """Read FromSoft-style codes (cXXXX, cXXXX_aXXX, wpXXXX, vXXXX, oXXXX, mXX_YY, lXX_YY, kXXXX) from 18-dawns/art/inventory.json."""
+    inv_path = Path("/home/kchauhan/repos/18-dawns/art/inventory.json")
+    if not inv_path.exists():
+        return {}
+    try:
+        inv = json.loads(inv_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    cmap: Dict[str, str] = {}
+    for c in inv.get("characters", []):
+        if c.get("foundry_id"):
+            cmap[c["foundry_id"]] = c["code"]
+        if c.get("var_foundry_id"):
+            cmap[c["var_foundry_id"]] = f"{c['code']}_var"
+        for a in c.get("animations", []):
+            fid = a.get("foundry_id")
+            if fid and fid not in cmap:
+                cmap[fid] = a["code"]
+    for w in inv.get("world", []):
+        if w.get("foundry_id"):
+            cmap[w["foundry_id"]] = w["code"]
+        for ef in w.get("extra_foundry_ids", []):
+            cmap.setdefault(ef, w["code"])
+    for l in inv.get("lore", []):
+        if l.get("foundry_id"):
+            cmap.setdefault(l["foundry_id"], l["code"])
+    return cmap
+
 def _attach_inferred_lineage(assets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     known = {a["id"]: a for a in assets}
+    code_map = _load_18dawns_code_map()
     for a in assets:
         pid, slot, derived = _infer_parent_and_slot(a, known)
         a["parent_id"] = pid
         a["slot"] = slot
         a["derived_from"] = derived
         a["lineage_path"] = f"{pid} › {slot}" if pid else a["id"]
+        if not a.get("code") and a["id"] in code_map:
+            a["code"] = code_map[a["id"]]
     return assets
 
 

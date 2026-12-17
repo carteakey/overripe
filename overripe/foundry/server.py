@@ -283,6 +283,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     cursor: pointer; user-select: all; transition: border-color 0.15s, background 0.15s;
   }
   .copy-id:hover { border-color: var(--accent); background: rgba(245,166,35,0.16); }
+  .fs-code { font-family: ui-monospace, monospace; font-size: 11px; font-weight: 800; color: #0f1117; background: #edbe77; padding: 2px 7px; border-radius: 5px; letter-spacing: 0.3px; }
   .rollup-pills { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .rollup-pill {
     font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--panel-2);
@@ -457,7 +458,7 @@ function variantMatches(a, v, q, matchParent) {
 
 function assetMatchesQuery(a, q) {
   if (!q) return true;
-  return [a.id, a.name, a.series, a.category, a.slot, a.parent_id, ...(a.tags||[])].join(' ').toLowerCase().includes(q);
+  return [a.id, a.code, a.name, a.series, a.category, a.slot, a.parent_id, ...(a.tags||[])].join(' ').toLowerCase().includes(q);
 }
 
 function filterTreeRoots() {
@@ -508,7 +509,7 @@ function renderSidebar(roots) {
       const anims = st.anim_count || 0;
       const wins = st.winners || 0;
       html += `<button class="sb-item" data-jump="${esc(r.id)}" title="${esc(r.id)} — ${esc(r.name)}">
-        <span class="sb-name">${esc(r.name)}</span>
+        <span class="sb-name">${r.code ? `<code style="color:#edbe77;margin-right:4px">${esc(r.code)}</code>` : ``}${esc(r.name)}</span>
         <span class="sb-badges">
           ${wins ? `<span class="sb-pill win">★${wins}</span>` : ''}
           ${anims ? `<span class="sb-pill anim">${anims}a</span>` : ''}
@@ -540,7 +541,7 @@ function renderChildShelf(parentNode, c) {
       <div class="child-head">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span class="lineage-crumb">${esc(parentNode.id)} › <strong>${esc(sl)}</strong></span>
-          <span class="asset-id copy-id" data-copy="${esc(c.id)}" title="Click to copy Asset ID">${esc(c.id)}</span>
+          ${c.code ? `<span class="fs-code copy-id" data-copy="${esc(c.code)}" title="FromSoft Code (click to copy)">${esc(c.code)}</span>` : ``}<span class="asset-id copy-id" data-copy="${esc(c.id)}" title="Click to copy Asset ID">${esc(c.id)}</span>
           ${derived}
         </div>
         <span class="vmeta">${c._visibleVars.length} variant(s)</span>
@@ -594,7 +595,7 @@ function renderAssets() {
           <div class="shelf-head">
             <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
               <button class="pill" data-collapse="${esc(r.id)}" style="padding:2px 7px">${isCol ? '▸' : '▾'}</button>
-              <span class="asset-id copy-id" data-copy="${esc(r.id)}" title="Click to copy Entity ID">${esc(r.id)}</span>
+              ${r.code ? `<span class="fs-code copy-id" data-copy="${esc(r.code)}" title="FromSoft Inventory Code (click to copy)">${esc(r.code)}</span>` : ``}<span class="asset-id copy-id" data-copy="${esc(r.id)}" title="Click to copy Entity ID">${esc(r.id)}</span>
               <h2 class="shelf-title">${esc(r.name)}</h2>
               <span class="cat-tag">${esc(r.category)}</span>
               ${r.series ? `<span class="vmeta">· ${esc(r.series)}</span>` : ''}

@@ -90,6 +90,9 @@ def run_wave(spec_path: Path, poll_interval: int = 30, resume: bool = False) -> 
                 "series": asset.get("series", ""),
                 "tags": asset.get("tags", []),
                 "external_url": asset.get("external_url", ""),
+                "parent_id": asset.get("parent_id", ""),
+                "slot": asset.get("slot", ""),
+                "derived_from": asset.get("derived_from", ""),
                 "variant": vcode,
                 "variant_id": f"{aid}-{vcode}",
                 "label": var.get("label", vcode),
@@ -226,6 +229,9 @@ def run_wave(spec_path: Path, poll_interval: int = 30, resume: bool = False) -> 
                 prompt=item["prompt"],
                 tags=item["tags"] + ["batch-1k", wave_name],
                 external_url=item["external_url"],
+                parent_id=item.get("parent_id", ""),
+                slot=item.get("slot", ""),
+                derived_from=item.get("derived_from", ""),
             )
             saved += 1
 

@@ -126,6 +126,9 @@ def register_variant(
     svg_path: str = "",
     default_status: Optional[str] = None,
     pixel_art: Optional[bool] = None,
+    parent_id: str = "",
+    slot: str = "",
+    derived_from: str = "",
 ) -> Dict[str, Any]:
     """Idempotently register an asset and variant by file path or variant_id."""
     if project not in VALID_PROJECTS:
@@ -144,6 +147,9 @@ def register_variant(
             "series": series,
             "tags": list(tags or []),
             "external_url": external_url,
+            "parent_id": parent_id,
+            "slot": slot,
+            "derived_from": derived_from,
             "variants": [],
         }
         assets.append(asset)
@@ -154,6 +160,12 @@ def register_variant(
             asset["series"] = series
         if external_url:
             asset["external_url"] = external_url
+        if parent_id:
+            asset["parent_id"] = parent_id
+        if slot:
+            asset["slot"] = slot
+        if derived_from:
+            asset["derived_from"] = derived_from
         if tags:
             asset["tags"] = sorted(set(asset.get("tags", [])) | set(tags))
 
@@ -201,6 +213,12 @@ def register_variant(
     else:
         variants.append(rec)
 
+    def _var_sort_key(v: Dict[str, Any]):
+        tail = v.get("variant_id", "").rsplit("-", 1)[-1]
+        m = re.match(r"^([a-zA-Z]*)(\d+)$", tail)
+        return (m.group(1), int(m.group(2)), tail) if m else ("~", 0, tail)
+
+    variants.sort(key=_var_sort_key)
     save_manifest(project, data)
 
     if default_status:
@@ -230,9 +248,140 @@ def load_all_enriched(project_filter: Optional[str] = None) -> List[Dict[str, An
                 }
                 ev["exists"] = Path(v["path"]).exists()
                 enriched_vars.append(ev)
+            def _vkey(v: Dict[str, Any]):
+                tail = v.get("variant_id", "").rsplit("-", 1)[-1]
+                m = re.match(r"^([a-zA-Z]*)(\d+)$", tail)
+                return (m.group(1), int(m.group(2)), tail) if m else ("~", 0, tail)
+
+            enriched_vars.sort(key=_vkey)
             enriched["variants"] = enriched_vars
             out.append(enriched)
+    return _attach_inferred_lineage(out)
+
+
+def _infer_parent_and_slot(asset: Dict[str, Any], known_ids: Dict[str, Dict[str, Any]]) -> tuple[str, str, str]:
+    """Infer hierarchical parent_id, slot, and derived_from when not explicitly recorded."""
+    pid = asset.get("parent_id") or ""
+    slot = asset.get("slot") or ""
+    derived = asset.get("derived_from") or ""
+    aid = asset["id"]
+
+    if pid and pid in known_ids:
+        return pid, slot or asset.get("category", "child"), derived
+
+    if aid.startswith("18D-ANIM-"):
+        rest = aid[len("18D-ANIM-"):]
+        best_char = ""
+        for kid in known_ids:
+            if kid.startswith("18D-CHAR-"):
+                slug = kid[len("18D-CHAR-"):]
+                if rest == slug or rest.startswith(slug + "-"):
+                    if len(slug) > len(best_char):
+                        best_char = slug
+        if best_char:
+            clip = rest[len(best_char):].lstrip("-").lower() or "anim"
+            parent = f"18D-CHAR-{best_char}"
+            return parent, slot or f"anim:{clip}", derived or f"{parent}-v01"
+
+    if aid.startswith("18D-VAR-"):
+        slug = aid[len("18D-VAR-"):]
+        parent = f"18D-CHAR-{slug}"
+        if parent in known_ids:
+            return parent, slot or "variations", derived
+
+    for suffix, default_slot in (("-VARIANTS", "variations"), ("-MOODS", "moods"), ("-SCENES", "scenes")):
+        if aid.endswith(suffix):
+            cand = aid[: -len(suffix)]
+            if cand in known_ids:
+                return cand, slot or default_slot, derived or f"{cand}-v01"
+
+    if aid.startswith("OVR-LOGAN-") and aid != "OVR-LOGAN-STYLE-GRID":
+        if "OVR-LOGAN-STYLE-GRID" in known_ids:
+            clip = aid[len("OVR-LOGAN-"):].lower()
+            return "OVR-LOGAN-STYLE-GRID", slot or clip, derived
+
+    return "", slot, derived
+
+
+def _attach_inferred_lineage(assets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    known = {a["id"]: a for a in assets}
+    for a in assets:
+        pid, slot, derived = _infer_parent_and_slot(a, known)
+        a["parent_id"] = pid
+        a["slot"] = slot
+        a["derived_from"] = derived
+        a["lineage_path"] = f"{pid} › {slot}" if pid else a["id"]
+    return assets
+
+
+def build_tree(project_filter: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Build hierarchical root entities with nested children (variations, animations, moods) and roll-up counts."""
+    assets = load_all_enriched(project_filter)
+    by_id = {a["id"]: dict(a) for a in assets}
+    children_map: Dict[str, List[Dict[str, Any]]] = {aid: [] for aid in by_id}
+    roots: List[Dict[str, Any]] = []
+
+    for a in assets:
+        node = by_id[a["id"]]
+        pid = node.get("parent_id") or ""
+        if pid and pid in by_id and pid != node["id"]:
+            children_map[pid].append(node)
+        else:
+            roots.append(node)
+
+    def _slot_order(child: Dict[str, Any]):
+        sl = child.get("slot") or ""
+        if sl == "variations":
+            return (0, 0, sl, child["id"])
+        if sl.startswith("anim:"):
+            pref = {"anim:practice": 1, "anim:breath": 2, "anim:walk": 3, "anim:brace": 4, "anim:cue": 5, "anim:thrust": 6, "anim:release": 7, "anim:counsel": 8, "anim:salute": 9, "anim:hurt": 10, "anim:death": 11}
+            return (1, pref.get(sl, 50), sl, child["id"])
+        return (2, 0, sl, child["id"])
+
+    out: List[Dict[str, Any]] = []
+    for r in roots:
+        kids = sorted(children_map.get(r["id"], []), key=_slot_order)
+        all_vars = list(r.get("variants", []))
+        for c in kids:
+            all_vars.extend(c.get("variants", []))
+        stats = {
+            "base_variants": len(r.get("variants", [])),
+            "child_count": len(kids),
+            "anim_count": sum(1 for c in kids if (c.get("slot") or "").startswith("anim:")),
+            "var_groups": sum(1 for c in kids if (c.get("slot") or "") in ("variations", "moods", "scenes")),
+            "total_variants": len(all_vars),
+            "winners": sum(1 for v in all_vars if v.get("review", {}).get("status") == "winner"),
+            "approved": sum(1 for v in all_vars if v.get("review", {}).get("status") == "approved"),
+            "revisions": sum(1 for v in all_vars if v.get("review", {}).get("status") == "revise"),
+            "pending": sum(1 for v in all_vars if v.get("review", {}).get("status", "pending") == "pending"),
+        }
+        r["children"] = kids
+        r["stats"] = stats
+        out.append(r)
     return out
+
+
+def format_tree_text(project_filter: Optional[str] = None) -> str:
+    roots = build_tree(project_filter)
+    lines: List[str] = []
+    cur_proj = None
+    for r in roots:
+        if r["project"] != cur_proj:
+            cur_proj = r["project"]
+            lines.append(f"\n=== {cur_proj.upper()} ===")
+        st = r["stats"]
+        badge = f"base:{st['base_variants']}v"
+        if st["child_count"]:
+            badge += f" | children:{st['child_count']} (anims:{st['anim_count']}) | total:{st['total_variants']}v"
+        if st["winners"]:
+            badge += f" | ★{st['winners']}"
+        if st["revisions"]:
+            badge += f" | ↻{st['revisions']}"
+        lines.append(f"  {r['id']}  [{r.get('series') or r['category']}]  ({badge})")
+        for c in r["children"]:
+            derived = f" <- {c['derived_from']}" if c.get("derived_from") else ""
+            lines.append(f"    ├─ [{c.get('slot') or c['category']}] {c['id']} ({len(c.get('variants', []))}v{derived})")
+    return "\n".join(lines).lstrip()
 
 
 def bootstrap_existing_assets() -> Dict[str, int]:
@@ -356,6 +505,9 @@ def bootstrap_existing_assets() -> Dict[str, int]:
                 external_url="https://yeti-cachy.llama-alnair.ts.net:8231/practice.html",
                 default_status=def_st,
                 pixel_art=True,
+                parent_id="18D-CHAR-ARJUNA",
+                slot="anim:practice",
+                derived_from="18D-CHAR-ARJUNA-v01",
             )
             counts["18-dawns"] += 1
 
@@ -497,6 +649,9 @@ def bootstrap_existing_assets() -> Dict[str, int]:
                         tags=["humanoid", "pixel-art", "84px", "animated", clip_name],
                         external_url=ext_url,
                         pixel_art=True,
+                        parent_id=asset_id,
+                        slot=f"anim:{clip_name}",
+                        derived_from=f"{asset_id}-v01",
                     )
                     counts["18-dawns"] += 1
                 if px_strip and px_strip.exists():
@@ -661,6 +816,29 @@ def bootstrap_existing_assets() -> Dict[str, int]:
         )
         counts["k-squared"] += 1
 
+    w1_k2 = STATE_DIR / "outputs/k-squared/wave1-hero"
+    for slug, title in [
+        ("LAKSHMANA", "Lakshmana — Fierce Devotion (Medallion)"),
+        ("SITA", "Sita — Quiet Resolve (Medallion)"),
+        ("RAVANA", "Ravana — Ten-Crowned Scholar King (Medallion)"),
+    ]:
+        fp = w1_k2 / f"K2-CAST-RAMAYANA-{slug}-RGBA-v01.png"
+        if fp.exists():
+            register_variant(
+                project="k-squared",
+                asset_id=f"K2-CAST-RAMAYANA-{slug}",
+                category="cast",
+                name=title,
+                series="Untold Valmiki Ramayana",
+                path=str(fp),
+                variant="v01",
+                label="v01 — 2K Native RGBA Medallion",
+                model="gemini-nano-banana-3-2k",
+                cost_usd=0.065,
+                tags=["pahari-miniature", "rgba", "cast-medallion", "2k"],
+            )
+            counts["k-squared"] += 1
+
     # 3. Overripe 5-Style Gamification Grid
     scratch = Path("/home/kchauhan/.gemini/antigravity-cli/brain/f9d291a8-6232-4895-99d2-fe15d35293ac/scratch")
     grid_variants = [
@@ -713,9 +891,16 @@ def main() -> None:
     p_reg.add_argument("--tags", default="")
     p_reg.add_argument("--external-url", default="")
     p_reg.add_argument("--svg-path", default="")
+    p_reg.add_argument("--parent-id", default="")
+    p_reg.add_argument("--slot", default="")
+    p_reg.add_argument("--derived-from", default="")
 
     p_q = sub.add_parser("queue", help="Print review summary (winners, revisions, pending).")
     p_q.add_argument("--project", default=None, choices=VALID_PROJECTS)
+
+    p_t = sub.add_parser("tree", help="Print hierarchical entity -> variations -> animations tree.")
+    p_t.add_argument("--project", default=None, choices=VALID_PROJECTS)
+    p_t.add_argument("--json", dest="as_json", action="store_true")
 
     args = ap.parse_args()
     if args.cmd == "bootstrap":
@@ -741,6 +926,9 @@ def main() -> None:
             tags=tags,
             external_url=args.external_url,
             svg_path=args.svg_path,
+            parent_id=args.parent_id,
+            slot=args.slot,
+            derived_from=args.derived_from,
         )
         print(json.dumps(res, indent=2))
     elif args.cmd == "queue":
@@ -761,6 +949,11 @@ def main() -> None:
                 elif st == "pending":
                     summary["pending_count"] += 1
         print(json.dumps(summary, indent=2))
+    elif args.cmd == "tree":
+        if args.as_json:
+            print(json.dumps(build_tree(args.project), indent=2))
+        else:
+            print(format_tree_text(args.project))
 
 
 if __name__ == "__main__":

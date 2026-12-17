@@ -255,6 +255,64 @@ DASHBOARD_HTML = r"""<!doctype html>
   .prompt-box { font-size: 12px; color: var(--muted); max-width: 720px; max-height: 54px; overflow: auto; }
   .svg-layers { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .svg-container svg { max-width: 100%; max-height: 68vh; height: auto; width: auto; }
+  .workspace { display: flex; align-items: flex-start; max-width: 1920px; margin: 0 auto; }
+  .sidebar {
+    width: 270px; flex-shrink: 0; position: sticky; top: 108px; max-height: calc(100vh - 116px);
+    overflow-y: auto; border-right: 1px solid var(--border); padding: 12px 10px 28px;
+    background: rgba(15, 17, 23, 0.72);
+  }
+  .sidebar.hidden { display: none; }
+  .sb-series {
+    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.7px;
+    color: var(--muted); padding: 10px 8px 4px;
+  }
+  .sb-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    width: 100%; text-align: left; background: transparent; border: 1px solid transparent;
+    color: var(--text); padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 12px;
+  }
+  .sb-item:hover { background: var(--panel-2); border-color: var(--border); }
+  .sb-item.active { background: rgba(245, 166, 35, 0.14); border-color: rgba(245, 166, 35, 0.45); }
+  .sb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sb-badges { display: flex; gap: 4px; flex-shrink: 0; font-size: 10px; color: var(--muted); font-family: ui-monospace, monospace; }
+  .sb-pill { padding: 1px 5px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--border); }
+  .sb-pill.win { color: var(--gold); border-color: rgba(245,166,35,0.45); }
+  .sb-pill.anim { color: #7cc4fa; border-color: rgba(124,196,250,0.35); }
+  .workspace main { flex: 1; min-width: 0; padding: 16px 20px 64px; }
+  .copy-id {
+    cursor: pointer; user-select: all; transition: border-color 0.15s, background 0.15s;
+  }
+  .copy-id:hover { border-color: var(--accent); background: rgba(245,166,35,0.16); }
+  .rollup-pills { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .rollup-pill {
+    font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--panel-2);
+    border: 1px solid var(--border); color: var(--muted);
+  }
+  .rollup-pill.anim { color: #7cc4fa; border-color: rgba(124,196,250,0.35); }
+  .rollup-pill.vars { color: #c4a7ff; border-color: rgba(196,167,255,0.35); }
+  .rollup-pill.win { color: var(--gold); border-color: rgba(245,166,35,0.45); }
+  .children-wrap {
+    margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border);
+  }
+  .slot-bar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .slot-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); margin-right: 4px; }
+  .child-shelf {
+    margin-top: 10px; padding: 10px 12px; border-radius: 9px;
+    background: rgba(15, 17, 23, 0.55); border: 1px solid var(--border); border-left: 3px solid #3c6ea8;
+  }
+  .child-shelf.slot-variations { border-left-color: #9b72cf; }
+  .child-shelf.slot-anim { border-left-color: #4aa3df; }
+  .child-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 8px;
+  }
+  .lineage-crumb { font-size: 11px; font-family: ui-monospace, monospace; color: var(--muted); }
+  .derived-tag {
+    font-size: 10px; font-family: ui-monospace, monospace; color: #8ad4ff;
+    background: rgba(74, 163, 223, 0.12); border: 1px solid rgba(74, 163, 223, 0.3);
+    padding: 1px 6px; border-radius: 4px;
+  }
+  @media (max-width: 960px) { .sidebar { display: none; } }
 </style>
 </head>
 <body class="bg-checker">
@@ -283,12 +341,17 @@ DASHBOARD_HTML = r"""<!doctype html>
       <button class="pill" data-st="revise">↻ Revise</button>
       <button class="pill" data-st="rejected">Rejected</button>
     </div>
+    <button class="pill active" id="viewBtn" title="Toggle Hierarchical Tree vs Flat list">View: Tree</button>
+    <button class="pill" id="sbBtn" title="Toggle entity hierarchy sidebar">☰ Sidebar</button>
     <button class="pill" id="bgBtn" title="Cycle preview backdrop">BG: Checker</button>
     <button class="pill" id="refreshBtn">↻ Refresh</button>
   </div>
 </header>
 
-<main id="main"></main>
+<div class="workspace">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main id="main"></main>
+</div>
 
 <div class="modal" id="lightbox">
   <div class="lb-head">
@@ -315,12 +378,16 @@ DASHBOARD_HTML = r"""<!doctype html>
 </div>
 
 <script>
-let DATA = { assets: [], spend: {} };
+let DATA = { assets: [], tree: [], spend: {} };
 let STATE = {
   project: (location.hash.replace('#', '') || 'all'),
   category: 'all',
   status: 'all',
   q: '',
+  viewMode: 'tree',
+  sidebarOpen: true,
+  collapsed: {},
+  slotFilter: {},
   bgIdx: 0,
   lb: null,
   zoom: 'fit',
@@ -371,24 +438,197 @@ function renderCategories() {
   });
 }
 
+function copyText(text, el) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => {});
+  }
+  if (el) {
+    const prev = el.textContent;
+    el.textContent = '✓ ' + text;
+    setTimeout(() => { el.textContent = prev; }, 900);
+  }
+}
+
+function variantMatches(a, v, q, matchParent) {
+  if (STATE.status !== 'all' && v.review.status !== STATE.status) return false;
+  if (!q || matchParent) return true;
+  return [v.variant_id, v.label, v.prompt, v.review.note].join(' ').toLowerCase().includes(q);
+}
+
+function assetMatchesQuery(a, q) {
+  if (!q) return true;
+  return [a.id, a.name, a.series, a.category, a.slot, a.parent_id, ...(a.tags||[])].join(' ').toLowerCase().includes(q);
+}
+
+function filterTreeRoots() {
+  const q = STATE.q.trim().toLowerCase();
+  const roots = DATA.tree || [];
+  const out = [];
+  for (const r of roots) {
+    if (STATE.project !== 'all' && r.project !== STATE.project) continue;
+    const matchRootMeta = assetMatchesQuery(r, q);
+    const catOkRoot = (STATE.category === 'all' || r.category === STATE.category);
+    const matchedBase = catOkRoot ? r.variants.filter(v => variantMatches(r, v, q, matchRootMeta)) : [];
+
+    const matchedChildren = [];
+    for (const c of (r.children || [])) {
+      const catOkChild = (STATE.category === 'all' || c.category === STATE.category || catOkRoot);
+      if (!catOkChild) continue;
+      const matchChildMeta = matchRootMeta || assetMatchesQuery(c, q);
+      const cvars = c.variants.filter(v => variantMatches(c, v, q, matchChildMeta));
+      if (cvars.length > 0) {
+        matchedChildren.push({ ...c, _visibleVars: cvars });
+      }
+    }
+    if (matchedBase.length > 0 || matchedChildren.length > 0) {
+      out.push({ ...r, _visibleBase: matchedBase, _visibleChildren: matchedChildren });
+    }
+  }
+  return out;
+}
+
+function renderSidebar(roots) {
+  const sb = document.getElementById('sidebar');
+  sb.classList.toggle('hidden', !STATE.sidebarOpen || STATE.viewMode !== 'tree');
+  if (!STATE.sidebarOpen || STATE.viewMode !== 'tree') return;
+  const groups = new Map();
+  for (const r of roots) {
+    const key = r.series || r.category || 'General';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+  let html = `<div style="display:flex;justify-content:space-between;align-items:center;padding:0 8px 6px;border-bottom:1px solid var(--border);margin-bottom:4px">
+    <span style="font-size:11px;font-weight:700;color:var(--muted)">ENTITY TREE (${roots.length})</span>
+    <span style="font-size:10px;color:var(--muted)">click to jump</span>
+  </div>`;
+  for (const [series, items] of groups.entries()) {
+    html += `<div class="sb-series">${esc(series)}</div>`;
+    for (const r of items) {
+      const st = r.stats || {};
+      const anims = st.anim_count || 0;
+      const wins = st.winners || 0;
+      html += `<button class="sb-item" data-jump="${esc(r.id)}" title="${esc(r.id)} — ${esc(r.name)}">
+        <span class="sb-name">${esc(r.name)}</span>
+        <span class="sb-badges">
+          ${wins ? `<span class="sb-pill win">★${wins}</span>` : ''}
+          ${anims ? `<span class="sb-pill anim">${anims}a</span>` : ''}
+          <span class="sb-pill">${st.total_variants || r.variants.length}v</span>
+        </span>
+      </button>`;
+    }
+  }
+  sb.innerHTML = html;
+  sb.querySelectorAll('.sb-item').forEach(btn => {
+    btn.onclick = () => {
+      const target = document.getElementById('entity-' + btn.dataset.jump);
+      if (target) {
+        STATE.collapsed[btn.dataset.jump] = false;
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        sb.querySelectorAll('.sb-item').forEach(x => x.classList.remove('active'));
+        btn.classList.add('active');
+      }
+    };
+  });
+}
+
+function renderChildShelf(parentNode, c) {
+  const sl = c.slot || c.category || 'child';
+  const slotCls = sl === 'variations' ? 'slot-variations' : (sl.startsWith('anim:') ? 'slot-anim' : '');
+  const derived = c.derived_from ? `<span class="derived-tag">↳ from ${esc(c.derived_from)}</span>` : '';
+  return `
+    <div class="child-shelf ${slotCls}">
+      <div class="child-head">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="lineage-crumb">${esc(parentNode.id)} › <strong>${esc(sl)}</strong></span>
+          <span class="asset-id copy-id" data-copy="${esc(c.id)}" title="Click to copy Asset ID">${esc(c.id)}</span>
+          ${derived}
+        </div>
+        <span class="vmeta">${c._visibleVars.length} variant(s)</span>
+      </div>
+      <div class="variants-grid">
+        ${c._visibleVars.map(v => renderVariantCard(c, v)).join('')}
+      </div>
+    </div>
+  `;
+}
+
 function renderAssets() {
   document.querySelectorAll('#projectTabs .tab').forEach(t =>
     t.classList.toggle('active', t.dataset.proj === STATE.project)
   );
+  const viewBtn = document.getElementById('viewBtn');
+  if (viewBtn) {
+    viewBtn.textContent = STATE.viewMode === 'tree' ? 'View: Tree' : 'View: Flat';
+    viewBtn.classList.toggle('active', STATE.viewMode === 'tree');
+  }
+  const main = document.getElementById('main');
+
+  if (STATE.viewMode === 'tree' && DATA.tree && DATA.tree.length) {
+    const roots = filterTreeRoots();
+    renderSidebar(roots);
+    if (!roots.length) {
+      main.innerHTML = `<div class="empty">No entities match this filter yet.</div>`;
+      return;
+    }
+    main.innerHTML = roots.map(r => {
+      const ext = r.external_url ? `<a class="ext-link" href="${esc(r.external_url)}" target="_blank">Sprite Studio ↗</a>` : '';
+      const isCol = !!STATE.collapsed[r.id];
+      const st = r.stats || {};
+      const children = r._visibleChildren || [];
+      const activeSlot = STATE.slotFilter[r.id] || 'all';
+      const shownChildren = activeSlot === 'all' ? children : children.filter(c => (c.slot || c.category) === activeSlot);
+
+      const slotButtons = children.length > 1 ? `
+        <div class="slot-bar">
+          <span class="slot-label">Children</span>
+          <button class="pill ${activeSlot==='all'?'active':''}" data-slot-root="${esc(r.id)}" data-slot="all">All (${children.length})</button>
+          ${children.map(c => {
+            const sl = c.slot || c.category;
+            return `<button class="pill ${activeSlot===sl?'active':''}" data-slot-root="${esc(r.id)}" data-slot="${esc(sl)}">${esc(sl)} (${c._visibleVars.length})</button>`;
+          }).join('')}
+        </div>
+      ` : (children.length === 1 ? `<div class="slot-bar"><span class="slot-label">Nested Child</span></div>` : '');
+
+      return `
+        <section class="asset-shelf" id="entity-${esc(r.id)}">
+          <div class="shelf-head">
+            <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
+              <button class="pill" data-collapse="${esc(r.id)}" style="padding:2px 7px">${isCol ? '▸' : '▾'}</button>
+              <span class="asset-id copy-id" data-copy="${esc(r.id)}" title="Click to copy Entity ID">${esc(r.id)}</span>
+              <h2 class="shelf-title">${esc(r.name)}</h2>
+              <span class="cat-tag">${esc(r.category)}</span>
+              ${r.series ? `<span class="vmeta">· ${esc(r.series)}</span>` : ''}
+            </div>
+            <div class="rollup-pills">
+              <span class="rollup-pill">${r._visibleBase.length} base</span>
+              ${st.anim_count ? `<span class="rollup-pill anim">${st.anim_count} anims</span>` : ''}
+              ${st.var_groups ? `<span class="rollup-pill vars">${st.var_groups} var pack</span>` : ''}
+              ${st.winners ? `<span class="rollup-pill win">★ ${st.winners}</span>` : ''}
+              ${ext}
+            </div>
+          </div>
+          ${isCol ? '' : `
+            ${r._visibleBase.length ? `<div class="variants-grid">${r._visibleBase.map(v => renderVariantCard(r, v)).join('')}</div>` : ''}
+            ${children.length ? `<div class="children-wrap">${slotButtons}${shownChildren.map(c => renderChildShelf(r, c)).join('')}</div>` : ''}
+          `}
+        </section>
+      `;
+    }).join('');
+    bindCardEvents(main);
+    return;
+  }
+
+  // Flat View fallback
+  document.getElementById('sidebar').classList.add('hidden');
   const q = STATE.q.trim().toLowerCase();
   const filtered = DATA.assets.filter(a => {
     if (STATE.project !== 'all' && a.project !== STATE.project) return false;
     if (STATE.category !== 'all' && a.category !== STATE.category) return false;
-    const matchAsset = !q || [a.id, a.name, a.series, a.category, ...(a.tags||[])].join(' ').toLowerCase().includes(q);
-    const matchingVars = a.variants.filter(v => {
-      if (STATE.status !== 'all' && v.review.status !== STATE.status) return false;
-      if (!q || matchAsset) return true;
-      return [v.variant_id, v.label, v.prompt, v.review.note].join(' ').toLowerCase().includes(q);
-    });
+    const matchAsset = assetMatchesQuery(a, q);
+    const matchingVars = a.variants.filter(v => variantMatches(a, v, q, matchAsset));
     return matchingVars.length > 0;
   });
 
-  const main = document.getElementById('main');
   if (!filtered.length) {
     main.innerHTML = `<div class="empty">No assets match this filter yet.</div>`;
     return;
@@ -396,14 +636,15 @@ function renderAssets() {
 
   main.innerHTML = filtered.map(a => {
     const vars = a.variants.filter(v => STATE.status === 'all' || v.review.status === STATE.status);
-    const ext = a.external_url ? `<a class="ext-link" href="${esc(a.external_url)}" target="_blank">Open in Sprite Studio ↗</a>` : '';
+    const ext = a.external_url ? `<a class="ext-link" href="${esc(a.external_url)}" target="_blank">Sprite Studio ↗</a>` : '';
     return `
       <section class="asset-shelf">
         <div class="shelf-head">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <span class="asset-id">${esc(a.id)}</span>
+            <span class="asset-id copy-id" data-copy="${esc(a.id)}" title="Click to copy Asset ID">${esc(a.id)}</span>
             <h2 class="shelf-title">${esc(a.name)}</h2>
             <span class="cat-tag">${esc(a.category)}</span>
+            ${a.parent_id ? `<span class="derived-tag">↳ ${esc(a.lineage_path)}</span>` : ''}
             ${a.series ? `<span class="vmeta">· ${esc(a.series)}</span>` : ''}
           </div>
           <div class="shelf-meta">
@@ -417,8 +658,26 @@ function renderAssets() {
       </section>
     `;
   }).join('');
+  bindCardEvents(main);
+}
 
-  // Bind card events
+function bindCardEvents(main) {
+  main.querySelectorAll('.copy-id').forEach(el => {
+    el.onclick = e => { e.stopPropagation(); copyText(el.dataset.copy, el); };
+  });
+  main.querySelectorAll('[data-collapse]').forEach(btn => {
+    btn.onclick = () => {
+      const id = btn.dataset.collapse;
+      STATE.collapsed[id] = !STATE.collapsed[id];
+      renderAssets();
+    };
+  });
+  main.querySelectorAll('[data-slot-root]').forEach(btn => {
+    btn.onclick = () => {
+      STATE.slotFilter[btn.dataset.slotRoot] = btn.dataset.slot;
+      renderAssets();
+    };
+  });
   main.querySelectorAll('.thumb-wrap').forEach(el => {
     el.onclick = () => openLightbox(el.dataset.aid, el.dataset.vid);
   });
@@ -459,7 +718,7 @@ function renderVariantCard(a, v) {
       <div class="vbody">
         <div class="vid-row">
           <span class="vlabel">${esc(v.label)}</span>
-          <span class="vid">${esc(v.variant_id)}</span>
+          <span class="vid copy-id" data-copy="${esc(v.variant_id)}" title="Click to copy Variant ID">${esc(v.variant_id)}</span>
         </div>
         <div class="vmeta">${v.width||'?'}×${v.height||'?'} · ${esc(v.model)} · $${(v.cost_usd||0).toFixed(3)}</div>
         <div class="actions">
@@ -621,6 +880,14 @@ document.querySelectorAll('#statusPills .pill').forEach(p => p.onclick = () => {
   renderAssets();
 });
 document.getElementById('searchBox').oninput = e => { STATE.q = e.target.value; renderAssets(); };
+document.getElementById('viewBtn').onclick = () => {
+  STATE.viewMode = STATE.viewMode === 'tree' ? 'flat' : 'tree';
+  renderAssets();
+};
+document.getElementById('sbBtn').onclick = () => {
+  STATE.sidebarOpen = !STATE.sidebarOpen;
+  renderAssets();
+};
 document.getElementById('bgBtn').onclick = () => {
   STATE.bgIdx = (STATE.bgIdx + 1) % BGS.length;
   document.body.className = BGS[STATE.bgIdx].cls;
@@ -681,6 +948,15 @@ class Handler(BaseHTTPRequestHandler):
             proj = (qs.get("project") or [None])[0]
             self._send_json({
                 "assets": foundry.load_all_enriched(proj),
+                "tree": foundry.build_tree(proj),
+                "spend": _spend_snapshot(),
+            })
+            return
+
+        if parsed.path == "/api/tree":
+            proj = (qs.get("project") or [None])[0]
+            self._send_json({
+                "tree": foundry.build_tree(proj),
                 "spend": _spend_snapshot(),
             })
             return

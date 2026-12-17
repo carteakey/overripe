@@ -9,6 +9,7 @@ USAGE = """usage: overripe foundry <command> [options]
   bootstrap   scan and register existing 18-dawns / k-squared / overripe assets
   register    register an asset variant into the Foundry manifest
   queue       show winners, revisions (with notes), and pending counts
+  tree        print hierarchical entity -> variations -> animations ID tree
   spend       print daily and cumulative CAD/USD Vertex AI credit burn
   batch       submit and collect a Vertex AI Batch 1K multi-variant spec JSON
 """
@@ -25,7 +26,7 @@ def main(argv=None) -> int:
         sys.argv = ["overripe foundry serve", *rest]
         server.main()
         return 0
-    if cmd in ("bootstrap", "register", "queue"):
+    if cmd in ("bootstrap", "register", "queue", "tree"):
         from overripe.foundry import registry
         sys.argv = ["overripe foundry", cmd, *rest]
         registry.main()

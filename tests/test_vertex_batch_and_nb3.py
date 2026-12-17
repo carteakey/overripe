@@ -350,6 +350,44 @@ class TestFoundryPackage(unittest.TestCase):
                 self.assertEqual(revs[v1["variant_id"]]["status"], "approved")
                 self.assertEqual(revs[v2["variant_id"]]["status"], "winner")
 
+    def test_hierarchy_tree_and_variant_order(self):
+        from pathlib import Path
+        from overripe.foundry import registry
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            old_state, old_man, old_rev, old_ev = (
+                registry.STATE_DIR, registry.MANIFEST_DIR, registry.REVIEWS_PATH, registry.EVENTS_PATH
+            )
+            try:
+                registry.STATE_DIR = tdp
+                registry.MANIFEST_DIR = tdp / "manifests"
+                registry.REVIEWS_PATH = tdp / "reviews.json"
+                registry.EVENTS_PATH = tdp / "events.jsonl"
+                img = tdp / "sprite.png"
+                img2 = tdp / "sprite2.png"
+                img.write_bytes(b"fake")
+                img2.write_bytes(b"fake2")
+
+                # Register out-of-order variants and verify natural sort + hierarchy inference
+                registry.register_variant(project="18-dawns", asset_id="18D-CHAR-TESTHERO", category="character", name="Test Hero", path=str(img2), variant="v02")
+                registry.register_variant(project="18-dawns", asset_id="18D-CHAR-TESTHERO", category="character", name="Test Hero", path=str(img), variant="v01")
+                registry.register_variant(project="18-dawns", asset_id="18D-VAR-TESTHERO", category="character", name="Test Hero Vars", path=str(img), variant="v01")
+                registry.register_variant(project="18-dawns", asset_id="18D-ANIM-TESTHERO-BREATH", category="spritesheet", name="Breath", path=str(img), variant="v01")
+                registry.register_variant(project="18-dawns", asset_id="18D-ANIM-TESTHERO-WALK", category="spritesheet", name="Walk", path=str(img), variant="v01")
+
+                tree = registry.build_tree("18-dawns")
+                self.assertEqual(len(tree), 1)
+                root = tree[0]
+                self.assertEqual(root["id"], "18D-CHAR-TESTHERO")
+                self.assertEqual([v["variant_id"] for v in root["variants"]], ["18D-CHAR-TESTHERO-v01", "18D-CHAR-TESTHERO-v02"])
+                self.assertEqual([c["slot"] for c in root["children"]], ["variations", "anim:breath", "anim:walk"])
+                self.assertEqual(root["stats"]["anim_count"], 2)
+                self.assertEqual(root["stats"]["var_groups"], 1)
+                self.assertEqual(root["stats"]["total_variants"], 5)
+            finally:
+                registry.STATE_DIR, registry.MANIFEST_DIR, registry.REVIEWS_PATH, registry.EVENTS_PATH = (
+                    old_state, old_man, old_rev, old_ev
+                )
 
 if __name__ == "__main__":
     unittest.main()

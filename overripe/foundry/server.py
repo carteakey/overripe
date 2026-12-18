@@ -404,74 +404,90 @@ DASHBOARD_HTML = r"""<!doctype html>
     padding: 1px 6px; border-radius: 4px;
   }
   @media (max-width: 960px) { .sidebar { display: none; } }
-  /* --- MKBHD Blind Arena --- */
-  .arena-wrap { max-width: 1560px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  /* --- MKBHD Blind Arena (carteakey.dev editorial workbench style) --- */
+  .arena-wrap {
+    max-width: 1520px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px;
+    --ba-rule: #2d3140; --ba-paper: #14161c; --ba-card: #1a1d26;
+  }
   .arena-bar {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+    background: var(--ba-paper); border: 1px solid var(--ba-rule); border-radius: 2px; padding: 12px 15px;
   }
-  .arena-prompts-strip {
-    display: flex; flex-wrap: wrap; gap: 6px;
-  }
+  .arena-prompts-strip { display: flex; flex-wrap: wrap; gap: 6px; }
   .arena-pbtn {
-    border: 1px solid var(--border); background: var(--panel); color: var(--muted);
-    padding: 5px 10px; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 600;
+    border: 1px solid var(--ba-rule); background: var(--ba-paper); color: var(--muted);
+    padding: 5px 10px; border-radius: 2px; cursor: pointer; font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600;
   }
-  .arena-pbtn.active { background: rgba(245,158,11,0.18); color: var(--text); border-color: var(--accent); }
+  .arena-pbtn.active { background: rgba(245,158,11,0.16); color: var(--text); border-color: var(--accent); }
   .arena-pbtn.voted { border-color: rgba(34,197,94,0.55); color: #86efac; }
   .arena-brief {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+    background: var(--ba-paper); border: 1px solid var(--ba-rule); border-radius: 2px; padding: 14px 16px;
   }
-  .arena-brief h2 { margin: 0 0 6px; font-size: 17px; }
-  .arena-brief .trap { font-size: 12px; color: var(--accent); margin: 4px 0 8px; }
-  .arena-brief .ptext { font-size: 13px; color: var(--text); line-height: 1.5; margin: 0; }
-  .arena-grid {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px;
-  }
+  .arena-brief h2 { margin: 0 0 6px; font-size: 18px; font-family: Georgia, "Iowan Old Style", serif; font-weight: 600; }
+  .arena-brief .trap { font-size: 12px; font-family: ui-monospace, monospace; color: var(--accent); margin: 4px 0 8px; }
+  .arena-brief .ptext { font-size: 14px; color: var(--text); line-height: 1.55; margin: 0; }
+  .arena-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .arena-grid.is-dense { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 820px) { .arena-grid, .arena-grid.is-dense { grid-template-columns: 1fr; } }
   .arena-card {
-    background: var(--card); border: 2px solid var(--border); border-radius: 10px; overflow: hidden;
+    background: var(--ba-card); border: 1px solid var(--ba-rule); border-radius: 2px; overflow: hidden;
     display: flex; flex-direction: column;
   }
-  .arena-card.is-winner { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(245,158,11,0.35); }
-  .arena-card.is-runner { border-color: var(--blue); }
+  .arena-card.is-winner { border-color: var(--accent); outline: 2px solid var(--accent); }
+  .arena-card.is-runner { border-color: var(--blue); outline: 1px solid var(--blue); }
   .arena-img-wrap {
-    aspect-ratio: 1 / 1; background: #0b0c10; cursor: zoom-in; overflow: hidden; display: flex; align-items: center; justify-content: center;
+    aspect-ratio: 1 / 1; background: #0a0b0e; cursor: zoom-in; overflow: hidden; display: flex; align-items: center; justify-content: center;
   }
   .arena-img-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; }
   .arena-card-foot {
-    padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border);
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--ba-rule);
   }
   .arena-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
   .arena-slot { font-family: ui-monospace, monospace; font-weight: 800; letter-spacing: 0.4px; }
-  .arena-tier { font-size: 10px; font-family: ui-monospace, monospace; padding: 2px 6px; border-radius: 99px; border: 1px solid var(--border); color: var(--muted); text-transform: uppercase; }
+  .arena-tier { font-size: 10px; font-family: ui-monospace, monospace; padding: 2px 6px; border-radius: 2px; border: 1px solid var(--ba-rule); color: var(--muted); text-transform: uppercase; }
   .arena-tier.local { color: #86efac; border-color: rgba(34,197,94,0.45); }
   .arena-tier.cloud { color: #7dd3fc; border-color: rgba(56,189,248,0.45); }
   .arena-actions { display: flex; gap: 6px; }
   .arena-actions button {
-    flex: 1; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border);
-    background: var(--panel); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 600;
+    flex: 1; padding: 6px 8px; border-radius: 2px; border: 1px solid var(--ba-rule);
+    background: var(--ba-paper); color: var(--text); cursor: pointer; font-size: 12px;
+    font-family: ui-monospace, monospace; font-weight: 600;
   }
   .arena-actions button.win-active { background: var(--accent); color: #0f1015; border-color: var(--accent); }
   .arena-actions button.run-active { background: rgba(56,189,248,0.22); color: #bae6fd; border-color: var(--blue); }
+  .arena-wipe-frame {
+    position: relative; width: min(100%, 780px); aspect-ratio: 1 / 1; margin: 0 auto;
+    border: 1px solid var(--ba-rule); background: #0a0b0e; overflow: hidden; user-select: none;
+  }
+  .arena-wipe-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  .arena-wipe-top { position: absolute; inset: 0; overflow: hidden; }
+  .arena-wipe-div { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); pointer-events: none; }
+  .arena-wipe-tag {
+    position: absolute; top: 10px; padding: 3px 8px; background: rgba(10,11,14,0.82); border: 1px solid var(--ba-rule);
+    font-family: ui-monospace, monospace; font-size: 11px; font-weight: 700; color: #fff; pointer-events: none;
+  }
+  .arena-wipe-tag.l { left: 10px; } .arena-wipe-tag.r { right: 10px; }
+  .arena-wipe-range { display: block; width: min(100%, 780px); margin: 10px auto 0; accent-color: var(--accent); }
   .ko-stage { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   @media (max-width: 820px) { .ko-stage { grid-template-columns: 1fr; } }
   .ko-card {
-    background: var(--card); border: 2px solid var(--border); border-radius: 12px; overflow: hidden;
+    background: var(--ba-card); border: 1px solid var(--ba-rule); border-radius: 2px; overflow: hidden;
     display: flex; flex-direction: column;
   }
   .ko-card:hover { border-color: var(--accent); }
   .ko-pick {
-    width: 100%; padding: 12px; border: 0; border-top: 1px solid var(--border);
-    background: var(--panel); color: var(--text); font-size: 14px; font-weight: 700; cursor: pointer;
+    width: 100%; padding: 12px; border: 0; border-top: 1px solid var(--ba-rule);
+    background: var(--ba-paper); color: var(--text); font-size: 13px; font-family: ui-monospace, monospace; font-weight: 700; cursor: pointer;
   }
   .ko-pick:hover { background: var(--accent); color: #0f1015; }
   .lb-panel {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
+    background: var(--ba-paper); border: 1px solid var(--ba-rule); border-radius: 2px; padding: 16px;
   }
   .lb-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
-  .lb-table th, .lb-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-  .lb-table th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
-  .bar-track { height: 7px; background: #10121a; border-radius: 99px; overflow: hidden; min-width: 80px; }
+  .lb-table th, .lb-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--ba-rule); }
+  .lb-table th { color: var(--muted); font-size: 11px; font-family: ui-monospace, monospace; text-transform: uppercase; letter-spacing: 0.5px; }
+  .bar-track { height: 7px; background: #10121a; border-radius: 1px; overflow: hidden; min-width: 80px; }
   .bar-fill { height: 100%; background: var(--accent); }
 </style>
 </head>
@@ -543,7 +559,11 @@ let DATA = { assets: [], tree: [], spend: {} };
 let ARENA = {
   data: null,
   promptIdx: 0,
-  mode: 'grid', // 'grid' | 'knockout'
+  mode: 'grid', // 'grid' | 'compare' | 'knockout'
+  density: 'large', // 'large' | 'dense'
+  compareLeft: 0,
+  compareRight: 1,
+  wipePct: 50,
   revealed: false,
   koSession: {}, // prompt_id -> { queue, round, matches, champion }
   lbCandIdx: null,
@@ -1170,7 +1190,14 @@ function renderArena() {
   if (ARENA.mode === 'grid') {
     const pick = (votes.grid || {})[p.id] || {};
     bodyHtml = `
-      <div class="arena-grid">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span style="font-size:11px;font-family:ui-monospace,monospace;color:var(--muted)">Click any image for zero-jump A/B flip (keys 1-${(p.candidates||[]).length} / ← →) & 1:1 native zoom</span>
+        <div style="display:flex;gap:6px">
+          <button class="pill ${ARENA.density==='large'?'active':''}" id="arenaDenLarge">2-Up Large</button>
+          <button class="pill ${ARENA.density==='dense'?'active':''}" id="arenaDenDense">3-Up Overview</button>
+        </div>
+      </div>
+      <div class="arena-grid ${ARENA.density==='dense'?'is-dense':''}">
         ${(p.candidates || []).map((c, cidx) => {
           const meta = (m.contenders || {})[c.contender_id] || {};
           const isW = pick.winner === c.contender_id;
@@ -1198,6 +1225,38 @@ function renderArena() {
           `;
         }).join('')}
       </div>
+    `;
+  } else if (ARENA.mode === 'compare') {
+    const cands = p.candidates || [];
+    const lIdx = Math.min(ARENA.compareLeft, Math.max(0, cands.length - 1));
+    const rIdx = Math.min(ARENA.compareRight, Math.max(0, cands.length - 1));
+    const lc = cands[lIdx], rc = cands[rIdx];
+    const opts = sel => cands.map((c, i) => {
+      const meta = (m.contenders || {})[c.contender_id] || {};
+      const lbl = ARENA.revealed ? (meta.label || c.contender_id) : `Model ${c.slot}`;
+      return `<option value="${i}" ${i===sel?'selected':''}>${esc(lbl)}</option>`;
+    }).join('');
+    const lLbl = lc ? (ARENA.revealed ? (((m.contenders||{})[lc.contender_id]||{}).label || lc.contender_id) : `Model ${lc.slot}`) : '';
+    const rLbl = rc ? (ARENA.revealed ? (((m.contenders||{})[rc.contender_id]||{}).label || rc.contender_id) : `Model ${rc.slot}`) : '';
+    bodyHtml = `
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="arena-tier">Left</span><select id="arenaCmpL" class="pill">${opts(lIdx)}</select>
+        <span class="arena-tier">Right</span><select id="arenaCmpR" class="pill">${opts(rIdx)}</select>
+        ${lc ? `<button class="pill" data-pick-win="${esc(lc.contender_id)}">★ Pick ${esc(lLbl)}</button>` : ''}
+        ${rc ? `<button class="pill" data-pick-win="${esc(rc.contender_id)}">★ Pick ${esc(rLbl)}</button>` : ''}
+      </div>
+      ${lc && rc ? `
+        <div class="arena-wipe-frame">
+          <img src="/file?path=${encodeURIComponent(rc.path)}" alt="${esc(rLbl)}">
+          <div class="arena-wipe-top" id="arenaWipeTop" style="clip-path:inset(0 ${100 - ARENA.wipePct}% 0 0)">
+            <img src="/file?path=${encodeURIComponent(lc.path)}" alt="${esc(lLbl)}">
+          </div>
+          <div class="arena-wipe-div" id="arenaWipeDiv" style="left:${ARENA.wipePct}%"></div>
+          <span class="arena-wipe-tag l">${esc(lLbl)}</span>
+          <span class="arena-wipe-tag r">${esc(rLbl)}</span>
+        </div>
+        <input type="range" min="0" max="100" value="${ARENA.wipePct}" class="arena-wipe-range" id="arenaWipeRange">
+      ` : ''}
     `;
   } else {
     const ko = ensureKoSession(p);
@@ -1297,7 +1356,8 @@ function renderArena() {
           <span class="arena-tier ${manualLoaded===prompts.length?'local':''}">ChatGPT 2.6 Drop: ${manualLoaded}/${prompts.length}</span>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <button class="pill ${ARENA.mode==='grid'?'active':''}" id="arenaModeGrid">Grid Blind Pick</button>
+          <button class="pill ${ARENA.mode==='grid'?'active':''}" id="arenaModeGrid">Grid Pick</button>
+          <button class="pill ${ARENA.mode==='compare'?'active':''}" id="arenaModeCompare">A/B Wipe</button>
           <button class="pill ${ARENA.mode==='knockout'?'active':''}" id="arenaModeKo">1v1 Knockout</button>
           <button class="pill ${ARENA.revealed?'active':''}" id="arenaRevealBtn">${ARENA.revealed ? 'Hide Identities' : 'Reveal Leaderboard'}</button>
           <button class="pill" id="arenaExportBtn">Export Votes JSON</button>
@@ -1354,7 +1414,24 @@ function renderArena() {
     renderArena();
   };
   document.getElementById('arenaModeGrid').onclick = () => { ARENA.mode = 'grid'; renderArena(); };
+  document.getElementById('arenaModeCompare').onclick = () => { ARENA.mode = 'compare'; renderArena(); };
   document.getElementById('arenaModeKo').onclick = () => { ARENA.mode = 'knockout'; renderArena(); };
+  const denL = document.getElementById('arenaDenLarge');
+  if (denL) denL.onclick = () => { ARENA.density = 'large'; renderArena(); };
+  const denD = document.getElementById('arenaDenDense');
+  if (denD) denD.onclick = () => { ARENA.density = 'dense'; renderArena(); };
+  const cmpL = document.getElementById('arenaCmpL');
+  if (cmpL) cmpL.onchange = () => { ARENA.compareLeft = Number(cmpL.value); renderArena(); };
+  const cmpR = document.getElementById('arenaCmpR');
+  if (cmpR) cmpR.onchange = () => { ARENA.compareRight = Number(cmpR.value); renderArena(); };
+  const wr = document.getElementById('arenaWipeRange');
+  if (wr) wr.oninput = () => {
+    ARENA.wipePct = Number(wr.value);
+    const t = document.getElementById('arenaWipeTop');
+    const d = document.getElementById('arenaWipeDiv');
+    if (t) t.style.clipPath = `inset(0 ${100 - ARENA.wipePct}% 0 0)`;
+    if (d) d.style.left = `${ARENA.wipePct}%`;
+  };
   document.getElementById('arenaRevealBtn').onclick = () => { ARENA.revealed = !ARENA.revealed; renderArena(); };
   document.getElementById('arenaPrevPrompt').onclick = () => { ARENA.promptIdx = (ARENA.promptIdx - 1 + prompts.length) % prompts.length; renderArena(); };
   document.getElementById('arenaNextPrompt').onclick = () => { ARENA.promptIdx = (ARENA.promptIdx + 1) % prompts.length; renderArena(); };
@@ -1440,6 +1517,10 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') closeLightbox();
     if (e.key === 'ArrowLeft') openArenaLightbox(STATE.lb.arenaPrompt, (STATE.lb.candIdx - 1 + cands.length) % cands.length);
     if (e.key === 'ArrowRight') openArenaLightbox(STATE.lb.arenaPrompt, (STATE.lb.candIdx + 1) % cands.length);
+    if (/^[1-9]$/.test(e.key)) {
+      const idx = Number(e.key) - 1;
+      if (idx < cands.length) openArenaLightbox(STATE.lb.arenaPrompt, idx);
+    }
     return;
   }
   if (STATE.project === 'arena' && ARENA.mode === 'knockout' && !STATE.lb && ARENA.data?.manifest) {

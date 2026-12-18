@@ -1,0 +1,233 @@
+version: 2
+arena_id: arena_v2
+title: "Battle of the Image Generators v2"
+foundry_project: overripe
+foundry_root_id: OVR-ARENA-V2
+defaults:
+  aspect_ratio: "1:1"
+  image_size: "1K"
+  width: 1024
+  height: 1024
+  seed: 20261216
+
+contenders:
+  - id: nb3_2k
+    label: "Nano Banana 3 (2K)"
+    backend: vertex
+    model_id: "gemini-nano-banana-3-2k"
+    tier: cloud
+    vendor: "Google"
+    est_cost_usd: 0.0504
+    notes: "Vertex global flagship Gemini image model at 2K."
+  - id: nb2
+    label: "Nano Banana 2"
+    backend: vertex
+    model_id: "gemini-3.1-flash-image"
+    tier: cloud
+    vendor: "Google"
+    est_cost_usd: 0.067
+    notes: "Vertex global GA Gemini 3.1 Flash Image tier (v1 returning contender: 8.3/10)."
+  - id: chatgpt_2_6
+    label: "ChatGPT Images 2.6"
+    backend: manual
+    model_id: "manual-chatgpt-images-2.6"
+    tier: cloud
+    vendor: "OpenAI"
+    est_cost_usd: 0.0
+    notes: "Manual Codex/ChatGPT drop pack (defending v1 champion lineage: 9.6/10)."
+  - id: qwen_image_2_1
+    label: "Qwen-Image 2.1"
+    backend: comfyui
+    model_id: "qwen-image-2.1"
+    tier: local
+    vendor: "Alibaba (Local RTX 4070)"
+    est_cost_usd: 0.0
+    notes: "INT8 ConvRot + Qwen3-VL-8B via l3ms ComfyUI (25 steps, cfg 2.5)."
+  - id: minimax_h3_image
+    label: "MiniMax-H3-Image"
+    backend: comfyui
+    model_id: "minimax-h3-image"
+    tier: local
+    vendor: "MiniMax (Local RTX 4070)"
+    est_cost_usd: 0.0
+    notes: "Pruned Q4_K_M GGUF + Qwen3-VL-32B NVFP4 via l3ms ComfyUI (6 steps, cfg 1.0)."
+  - id: flux_3_klein
+    label: "FLUX.3 Image Klein"
+    backend: comfyui
+    model_id: "flux-3-klein"
+    tier: local
+    vendor: "Black Forest Labs (Local RTX 4070)"
+    est_cost_usd: 0.0
+    notes: "INT8 ConvRot + Qwen3-VL-4B via l3ms ComfyUI (16 steps, cfg 1.0)."
+
+prompts:
+  - id: kitchen_sign
+    title: "Kitchen sign: three tiny exact labels"
+    category: text_rendering
+    anchor_v1: true
+    trap_note: "Three small unrelated text strings in one sunlit scene; any hallucinated letters fail."
+    style_target: "warm hand-painted animated feature film still, rich watercolor backgrounds, clean readable shapes"
+    prompt: "A cozy sunlit kitchen with herbs on the windowsill and three small labels: a wooden sign that says 'SOUP DAY', a jar label that says 'BASIL', and a recipe card titled 'NO ONIONS'."
+    text_targets: ["SOUP DAY", "BASIL", "NO ONIONS"]
+    subject_requirements:
+      - "kitchen interior"
+      - "herbs on windowsill"
+      - "wooden sign reading SOUP DAY"
+      - "jar label reading BASIL"
+      - "recipe card titled NO ONIONS"
+
+  - id: market_map
+    title: "Market map: readable stalls and route"
+    category: text_rendering_layout
+    anchor_v1: true
+    trap_note: "Models love the aesthetic of a map, not the accountability of exact labels and a coherent path."
+    style_target: "warm hand-painted animated feature film still, crisp ink-and-watercolor illustration"
+    prompt: "An illustrated village market map on a notice board. The map has a north arrow, a dashed path, and exactly four readable stall labels: 'TEA', 'BREAD', 'FLOWERS', and 'TOOLS'."
+    text_targets: ["TEA", "BREAD", "FLOWERS", "TOOLS"]
+    subject_requirements:
+      - "notice board"
+      - "village market map"
+      - "north arrow"
+      - "dashed path"
+      - "exactly four labeled stalls"
+
+  - id: train_platform
+    title: "Train platform: exact counts and left/right"
+    category: spatial_counting
+    anchor_v1: true
+    trap_note: "Strict object counts (1 suitcase, 2 lanterns, 1 cat) plus left/right placement around the vending machine."
+    style_target: "warm hand-painted animated feature film still, golden hour atmospheric watercolor"
+    prompt: "A quiet rural train platform at golden hour with exactly one red suitcase on the left, exactly two paper lanterns hanging overhead, and one black cat sitting to the right of a blue vending machine."
+    text_targets: []
+    subject_requirements:
+      - "rural train platform at golden hour"
+      - "exactly one red suitcase on the left"
+      - "exactly two hanging paper lanterns"
+      - "one black cat to the right of a blue vending machine"
+
+  - id: character_sheet
+    title: "Character sheet: multi-view outfit lock"
+    category: multi_view_consistency
+    anchor_v1: true
+    trap_note: "Front, side, back, and expression inset must keep the exact same 5 costume details without drifting."
+    style_target: "clean animated film character turnaround sheet on neutral warm cream paper"
+    prompt: "A character design sheet for a curious 10-year-old inventor wearing round glasses, green overalls, red sneakers, a striped yellow scarf, and a brass compass necklace. Show front, side, back, and one small facial-expression inset while keeping the outfit identical in every view."
+    text_targets: []
+    subject_requirements:
+      - "10-year-old inventor"
+      - "round glasses, green overalls, red sneakers, striped yellow scarf, brass compass necklace"
+      - "front, side, back views plus facial expression inset"
+      - "identical outfit across every view"
+
+  - id: no_extra_animals
+    title: "No extra animals: strict negative constraints"
+    category: negative_constraints
+    anchor_v1: true
+    trap_note: "Tests whether 'no animals, no plants, no extra people, no logos, no text' survives aesthetic instincts."
+    style_target: "warm hand-painted animated feature film still, quiet natural indoor lighting"
+    prompt: "A simple portrait of one elderly ceramicist at a pottery wheel, holding a plain clay bowl. The room contains shelves and tools, but no animals, no plants, no extra people, no logos, and no text."
+    text_targets: []
+    subject_requirements:
+      - "one elderly ceramicist at pottery wheel"
+      - "plain clay bowl"
+      - "shelves and pottery tools only"
+      - "no animals, no plants, no extra people, no logos, no text"
+
+  - id: rain_neon_reflection
+    title: "Rain neon reflection: optics and wet night street"
+    category: photoreal_optics
+    anchor_v1: false
+    trap_note: "Candid 35mm night realism plus physically plausible wet-puddle reflection of a readable neon sign."
+    style_target: "candid 35mm film night street photograph, natural grain, realistic exposure, no HDR ad gloss"
+    prompt: "A candid 35mm night street photograph on wet black asphalt outside a tiny late-night ramen shop. A glowing neon sign above the doorway reads 'MIDNIGHT RAMEN' and reflects inverted in a rain puddle on the street. One cyclist in a dark raincoat passes through rising steam in the mid-ground."
+    text_targets: ["MIDNIGHT RAMEN"]
+    subject_requirements:
+      - "wet asphalt street at night"
+      - "neon sign reading MIDNIGHT RAMEN"
+      - "puddle reflection of the neon sign"
+      - "one cyclist in dark raincoat passing through steam"
+      - "natural 35mm film grain, no commercial ad sheen"
+
+  - id: dense_typography_poster
+    title: "Swiss poster: four text tiers and blank margin"
+    category: editorial_typography
+    anchor_v1: false
+    trap_note: "Multi-size typographic hierarchy with exact punctuation plus 30% intentional blank editorial margin."
+    style_target: "Swiss modernist print poster on warm cream matte paper, crisp offset ink, stark geometric grid"
+    prompt: "A Swiss modernist gig poster printed on warm cream paper with a strict geometric grid and at least 30 percent intentional blank margin. Include an oversized bold headline 'SIGNAL NOISE', a medium date line 'DEC 18-20, 2026', a venue line 'HALL 4B · TORONTO', and a crisp small bottom line 'DOORS 19:00 · NO FLASH'. Use only charcoal ink and one vermilion accent shape."
+    text_targets: ["SIGNAL NOISE", "DEC 18-20, 2026", "HALL 4B · TORONTO", "DOORS 19:00 · NO FLASH"]
+    subject_requirements:
+      - "Swiss modernist grid poster on cream paper"
+      - "exact four text lines in distinct type sizes"
+      - "at least 30 percent open negative space"
+      - "charcoal ink plus one vermilion geometric accent"
+
+  - id: isometric_homelab
+    title: "Isometric homelab: two-story cutaway geometry"
+    category: isometric_architecture
+    anchor_v1: false
+    trap_note: "Architectural coherence across two connected floors without Escher stairs or melting hardware."
+    style_target: "crisp architectural isometric cutaway illustration, clean ink linework, warm studio lighting"
+    prompt: "A crisp cutaway isometric architectural illustration of a two-story homelab loft. The upper floor has a wooden dual-monitor desk and a cat curled asleep on top of a warm PC tower. The lower basement floor has a black 42U server rack with tiny green status LEDs and a compact espresso bar. A single coherent wooden staircase connects the two floors."
+    text_targets: []
+    subject_requirements:
+      - "clean two-story isometric cutaway"
+      - "upstairs dual-monitor desk and cat sleeping on PC tower"
+      - "downstairs 42U server rack with green LEDs and espresso bar"
+      - "coherent staircase connecting both floors"
+
+  - id: four_panel_comic
+    title: "Four-panel comic: tabby cat vs sardine can"
+    category: sequential_storytelling
+    anchor_v1: false
+    trap_note: "2x2 grid, consistent character + blue bow tie across all four beats, coherent punchline lettering."
+    style_target: "clean newspaper-style 2x2 four-panel ink and flat-color comic strip with white gutters"
+    prompt: "A clean 2x2 four-panel comic strip starring the exact same orange tabby cat wearing a tiny blue bow tie trying to open a metal sardine can on a kitchen counter. Panel 1: cat inspects the closed can closely. Panel 2: cat paws clumsily at the pull-tab. Panel 3: cat pushes the can straight off the counter edge. Panel 4: cat sits proudly on the floor beside the dented unopened can with a single speech bubble reading 'CLOSE ENOUGH.'."
+    text_targets: ["CLOSE ENOUGH."]
+    subject_requirements:
+      - "distinct 2x2 four-panel comic layout with gutters"
+      - "same orange tabby cat with tiny blue bow tie in all four panels"
+      - "clear four-beat sequence ending with dented unopened can"
+      - "speech bubble in panel 4 reading CLOSE ENOUGH."
+
+  - id: watchmaker_macro
+    title: "Watchmaker macro: 5 ordered gears + sticky note"
+    category: material_detail_counting
+    anchor_v1: false
+    trap_note: "Exact count (5 gears), monotonic size order, steel tweezers angle, and realistic handwritten note."
+    style_target: "sharp overhead macro studio photograph, soft diffused workbench light, true metallic texture"
+    prompt: "An overhead macro photograph of a watchmaker's dark green self-healing cutting mat showing exactly five brass clockwork gears arranged strictly from smallest on the left to largest on the right in one neat horizontal row, one pair of brushed steel tweezers angled in from the top-right corner, and a yellow sticky note at the bottom bearing natural black-pen handwriting that reads 'CAL. 89 - DONE'."
+    text_targets: ["CAL. 89 - DONE"]
+    subject_requirements:
+      - "green cutting mat overhead macro shot"
+      - "exactly five brass gears ordered smallest to largest left-to-right"
+      - "one pair of steel tweezers angled from top-right"
+      - "handwritten yellow sticky note reading CAL. 89 - DONE"
+
+  - id: phone_snapshot_reality
+    title: "Board game aftermath: anti-gloss phone photo"
+    category: anti_gloss_photoreal
+    anchor_v1: false
+    trap_note: "Resists AI cinema-bokeh and ad-campaign lighting; looks like an actual unposed 11pm phone snap."
+    style_target: "unpolished candid smartphone photograph, slight wide-angle distortion, harsh mixed indoor room lighting, zero cinematic grading"
+    prompt: "An unpolished, slightly off-kilter smartphone snapshot taken from standing height of a cluttered wooden living-room coffee table right after a late-night board game session: three half-empty mismatched ceramic mugs, scattered colorful polyhedral dice, a messy stack of cardboard tokens, and one creased handwritten paper score sheet. Ordinary warm-lamp plus cool-overhead indoor lighting, slight motion softness, zero commercial studio polish."
+    text_targets: []
+    subject_requirements:
+      - "cluttered wooden coffee table after board game night"
+      - "three mismatched half-empty mugs, scattered polyhedral dice, creased paper score sheet"
+      - "authentic unposed smartphone photo look"
+      - "no cinematic bokeh or stock-photo gloss"
+
+  - id: mythic_pixel_diorama
+    title: "16-bit pixel shrine: crisp grid, zero mixels"
+    category: pixel_art_craft
+    anchor_v1: false
+    trap_note: "True 16-bit SNES pixel discipline (uniform pixel grid, clean limited palette, readable silhouette, no blurry gradients)."
+    style_target: "authentic 16-bit SNES-era pixel art game scene, crisp uniform pixel grid, limited retro palette, clean 1px dark outlines, no anti-aliased gradients or mixels"
+    prompt: "A crisp 16-bit SNES-era pixel art scene of a solitary hooded archer standing on a mossy arched stone bridge at dusk, facing a single glowing floating lotus lantern hovering over dark rippling water, with layered indigo mountain silhouettes and a crescent moon in the background."
+    text_targets: []
+    subject_requirements:
+      - "authentic uniform 16-bit pixel grid with zero mixels"
+      - "solitary archer on mossy stone bridge"
+      - "glowing floating lotus lantern over dark water"
+      - "mountain silhouettes and crescent moon at dusk"

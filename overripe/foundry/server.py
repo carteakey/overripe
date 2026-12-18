@@ -24,6 +24,96 @@ from pathlib import Path
 
 from overripe.foundry import registry as foundry
 from overripe.foundry import spend as spend_report
+from overripe.workflows import arena as arena_wf
+
+DEFAULT_ARENA_MANIFEST = Path("/home/kchauhan/repos/overripe/data/output/arena_v2/arena_manifest.json")
+
+
+def _arena_manifest_path() -> Path:
+    override = os.environ.get("OVERRIPE_ARENA_MANIFEST", "").strip()
+    return Path(override) if override else DEFAULT_ARENA_MANIFEST
+
+
+def _arena_votes_path() -> Path:
+    return foundry.STATE_DIR / "arena_votes.json"
+
+
+def _load_arena_votes() -> dict:
+    p = _arena_votes_path()
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+def load_arena_payload() -> dict:
+    mpath = _arena_manifest_path()
+    votes = _load_arena_votes()
+    if not mpath.exists():
+        return {
+            "available": False,
+            "manifest_path": str(mpath),
+            "manifest": None,
+            "votes": votes,
+            "leaderboard": None,
+        }
+    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    leaderboard = arena_wf.compute_leaderboard(manifest, votes)
+    return {
+        "available": True,
+        "manifest_path": str(mpath),
+        "manifest": manifest,
+        "votes": votes,
+        "leaderboard": leaderboard,
+    }
+
+
+def save_arena_vote(body: dict) -> dict:
+    mpath = _arena_manifest_path()
+    if not mpath.exists():
+        raise FileNotFoundError(f"Arena manifest not found at {mpath}")
+    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    arena_id = str(body.get("arena_id") or manifest.get("arena_id") or "arena_v2")
+    votes = _load_arena_votes()
+    bucket = votes.setdefault(arena_id, {"grid": {}, "knockout": {}})
+    bucket.setdefault("grid", {})
+    bucket.setdefault("knockout", {})
+
+    action = str(body.get("action") or "vote")
+    if action == "reset":
+        votes[arena_id] = {"grid": {}, "knockout": {}}
+    else:
+        mode = str(body.get("mode") or "grid")
+        prompt_id = str(body.get("prompt_id") or "").strip()
+        if not prompt_id:
+            raise ValueError("prompt_id is required")
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        if mode == "grid":
+            entry = bucket["grid"].setdefault(prompt_id, {})
+            if "winner" in body:
+                entry["winner"] = body["winner"] or None
+                if entry.get("runner_up") and entry["runner_up"] == entry["winner"]:
+                    entry["runner_up"] = None
+            if "runner_up" in body:
+                entry["runner_up"] = body["runner_up"] or None
+                if entry.get("winner") and entry["winner"] == entry["runner_up"]:
+                    entry["winner"] = None
+            entry["updated_at"] = now_iso
+        elif mode == "knockout":
+            bucket["knockout"][prompt_id] = {
+                "champion": body.get("champion"),
+                "matches": list(body.get("matches") or []),
+                "updated_at": now_iso,
+            }
+        else:
+            raise ValueError(f"Unsupported arena vote mode: {mode}")
+
+    vpath = _arena_votes_path()
+    foundry._atomic_write_json(vpath, votes)
+    leaderboard = arena_wf.compute_leaderboard(manifest, votes)
+    return {"ok": True, "votes": votes, "leaderboard": leaderboard}
 
 ALLOWED_ROOTS = (
     Path("/home/kchauhan/repos/18-dawns").resolve(),
@@ -314,6 +404,75 @@ DASHBOARD_HTML = r"""<!doctype html>
     padding: 1px 6px; border-radius: 4px;
   }
   @media (max-width: 960px) { .sidebar { display: none; } }
+  /* --- MKBHD Blind Arena --- */
+  .arena-wrap { max-width: 1560px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  .arena-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+  }
+  .arena-prompts-strip {
+    display: flex; flex-wrap: wrap; gap: 6px;
+  }
+  .arena-pbtn {
+    border: 1px solid var(--border); background: var(--panel); color: var(--muted);
+    padding: 5px 10px; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 600;
+  }
+  .arena-pbtn.active { background: rgba(245,158,11,0.18); color: var(--text); border-color: var(--accent); }
+  .arena-pbtn.voted { border-color: rgba(34,197,94,0.55); color: #86efac; }
+  .arena-brief {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+  }
+  .arena-brief h2 { margin: 0 0 6px; font-size: 17px; }
+  .arena-brief .trap { font-size: 12px; color: var(--accent); margin: 4px 0 8px; }
+  .arena-brief .ptext { font-size: 13px; color: var(--text); line-height: 1.5; margin: 0; }
+  .arena-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px;
+  }
+  .arena-card {
+    background: var(--card); border: 2px solid var(--border); border-radius: 10px; overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  .arena-card.is-winner { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(245,158,11,0.35); }
+  .arena-card.is-runner { border-color: var(--blue); }
+  .arena-img-wrap {
+    aspect-ratio: 1 / 1; background: #0b0c10; cursor: zoom-in; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  }
+  .arena-img-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .arena-card-foot {
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border);
+  }
+  .arena-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+  .arena-slot { font-family: ui-monospace, monospace; font-weight: 800; letter-spacing: 0.4px; }
+  .arena-tier { font-size: 10px; font-family: ui-monospace, monospace; padding: 2px 6px; border-radius: 99px; border: 1px solid var(--border); color: var(--muted); text-transform: uppercase; }
+  .arena-tier.local { color: #86efac; border-color: rgba(34,197,94,0.45); }
+  .arena-tier.cloud { color: #7dd3fc; border-color: rgba(56,189,248,0.45); }
+  .arena-actions { display: flex; gap: 6px; }
+  .arena-actions button {
+    flex: 1; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--panel); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 600;
+  }
+  .arena-actions button.win-active { background: var(--accent); color: #0f1015; border-color: var(--accent); }
+  .arena-actions button.run-active { background: rgba(56,189,248,0.22); color: #bae6fd; border-color: var(--blue); }
+  .ko-stage { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 820px) { .ko-stage { grid-template-columns: 1fr; } }
+  .ko-card {
+    background: var(--card); border: 2px solid var(--border); border-radius: 12px; overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  .ko-card:hover { border-color: var(--accent); }
+  .ko-pick {
+    width: 100%; padding: 12px; border: 0; border-top: 1px solid var(--border);
+    background: var(--panel); color: var(--text); font-size: 14px; font-weight: 700; cursor: pointer;
+  }
+  .ko-pick:hover { background: var(--accent); color: #0f1015; }
+  .lb-panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
+  }
+  .lb-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+  .lb-table th, .lb-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  .lb-table th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .bar-track { height: 7px; background: #10121a; border-radius: 99px; overflow: hidden; min-width: 80px; }
+  .bar-fill { height: 100%; background: var(--accent); }
 </style>
 </head>
 <body class="bg-checker">
@@ -326,6 +485,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         <button class="tab" data-proj="18-dawns">18 Dawns (18D)</button>
         <button class="tab" data-proj="k-squared">K² Studios (K2)</button>
         <button class="tab" data-proj="overripe">Overripe (OVR)</button>
+        <button class="tab" data-proj="arena">Blind Arena</button>
       </div>
     </div>
     <div class="spend-bar" id="spendBar">Loading spend…</div>
@@ -380,6 +540,14 @@ DASHBOARD_HTML = r"""<!doctype html>
 
 <script>
 let DATA = { assets: [], tree: [], spend: {} };
+let ARENA = {
+  data: null,
+  promptIdx: 0,
+  mode: 'grid', // 'grid' | 'knockout'
+  revealed: false,
+  koSession: {}, // prompt_id -> { queue, round, matches, champion }
+  lbCandIdx: null,
+};
 let STATE = {
   project: (location.hash.replace('#', '') || 'all'),
   category: 'all',
@@ -557,6 +725,19 @@ function renderAssets() {
   document.querySelectorAll('#projectTabs .tab').forEach(t =>
     t.classList.toggle('active', t.dataset.proj === STATE.project)
   );
+  const controls = document.querySelector('.controls');
+  const sidebarEl = document.getElementById('sidebar');
+  if (STATE.project === 'arena') {
+    if (controls) controls.style.display = 'none';
+    if (sidebarEl) sidebarEl.classList.add('hidden');
+    if (!ARENA.data) {
+      fetchArena();
+    } else {
+      renderArena();
+    }
+    return;
+  }
+  if (controls) controls.style.display = '';
   const viewBtn = document.getElementById('viewBtn');
   if (viewBtn) {
     viewBtn.textContent = STATE.viewMode === 'tree' ? 'View: Tree' : 'View: Flat';
@@ -865,7 +1046,353 @@ async function renderLightboxStage(a, v) {
 function closeLightbox() {
   if (STATE.animTimer) { clearInterval(STATE.animTimer); STATE.animTimer = null; }
   STATE.lb = null;
+  ARENA.lbCandIdx = null;
   document.getElementById('lightbox').classList.remove('open');
+}
+
+async function fetchArena() {
+  const main = document.getElementById('main');
+  main.innerHTML = `<div class="empty">Loading Blind Arena…</div>`;
+  const res = await fetch('/api/arena');
+  ARENA.data = await res.json();
+  renderArena();
+}
+
+async function postArenaVote(payload) {
+  const res = await fetch('/api/arena/vote', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const out = await res.json();
+  if (out.ok && ARENA.data) {
+    ARENA.data.votes = out.votes;
+    ARENA.data.leaderboard = out.leaderboard;
+    renderArena();
+  }
+}
+
+function getArenaVotesBucket() {
+  if (!ARENA.data || !ARENA.data.manifest) return { grid: {}, knockout: {} };
+  const aid = ARENA.data.manifest.arena_id || 'arena_v2';
+  return (ARENA.data.votes && ARENA.data.votes[aid]) || { grid: {}, knockout: {} };
+}
+
+function ensureKoSession(promptObj) {
+  const pid = promptObj.id;
+  const saved = (getArenaVotesBucket().knockout || {})[pid];
+  if (!ARENA.koSession[pid]) {
+    if (saved && saved.champion) {
+      ARENA.koSession[pid] = {
+        done: true,
+        champion: saved.champion,
+        matches: saved.matches || [],
+        queue: [],
+        nextRound: [],
+      };
+    } else {
+      const cands = (promptObj.candidates || []).map(c => c.contender_id);
+      ARENA.koSession[pid] = {
+        done: cands.length < 2,
+        champion: cands.length === 1 ? cands[0] : null,
+        matches: [],
+        queue: cands.slice(),
+        nextRound: [],
+        roundNum: 1,
+      };
+    }
+  }
+  return ARENA.koSession[pid];
+}
+
+function openArenaLightbox(promptObj, candIdx) {
+  const cands = promptObj.candidates || [];
+  const cand = cands[candIdx];
+  if (!cand) return;
+  ARENA.lbCandIdx = candIdx;
+  STATE.lb = { arenaPrompt: promptObj, candIdx };
+  const meta = (ARENA.data.manifest.contenders || {})[cand.contender_id] || {};
+  document.getElementById('lbId').textContent = ARENA.revealed ? (meta.label || cand.contender_id) : `Model ${cand.slot}`;
+  document.getElementById('lbTitle').textContent = promptObj.title;
+  document.getElementById('lbMeta').textContent = `${cand.width || '?'}×${cand.height || '?'} · ←/→ switch candidate`;
+  document.getElementById('lbPrompt').textContent = promptObj.prompt;
+  document.getElementById('lbSvgToggle').style.display = 'none';
+  const imgUrl = `/file?path=${encodeURIComponent(cand.path)}`;
+  document.getElementById('lbStage').innerHTML = `<img class="fit" src="${imgUrl}" alt="Model ${esc(cand.slot)}">`;
+  const cur = (getArenaVotesBucket().grid || {})[promptObj.id] || {};
+  document.getElementById('lbActions').innerHTML = `
+    <button class="pill" id="lbPrevCand">← Prev</button>
+    <button class="pill" id="lbNextCand">Next →</button>
+    <button class="pill ${cur.winner===cand.contender_id?'active':''}" id="lbPickWin">★ Pick Winner (3pt)</button>
+    <button class="pill ${cur.runner_up===cand.contender_id?'active':''}" id="lbPickRun">2nd Place (1pt)</button>
+  `;
+  document.getElementById('lbPrevCand').onclick = () => openArenaLightbox(promptObj, (candIdx - 1 + cands.length) % cands.length);
+  document.getElementById('lbNextCand').onclick = () => openArenaLightbox(promptObj, (candIdx + 1) % cands.length);
+  document.getElementById('lbPickWin').onclick = async () => {
+    await postArenaVote({ mode: 'grid', prompt_id: promptObj.id, winner: cand.contender_id });
+    openArenaLightbox(promptObj, candIdx);
+  };
+  document.getElementById('lbPickRun').onclick = async () => {
+    await postArenaVote({ mode: 'grid', prompt_id: promptObj.id, runner_up: cand.contender_id });
+    openArenaLightbox(promptObj, candIdx);
+  };
+  document.getElementById('lightbox').classList.add('open');
+}
+
+function renderArena() {
+  const main = document.getElementById('main');
+  if (!ARENA.data || !ARENA.data.available || !ARENA.data.manifest) {
+    main.innerHTML = `<div class="empty">No Arena manifest found yet. Run <code>overripe arena run</code> on yeti, then click Refresh.</div>`;
+    return;
+  }
+  const m = ARENA.data.manifest;
+  const prompts = m.prompts || [];
+  if (!prompts.length) {
+    main.innerHTML = `<div class="empty">Arena manifest has 0 prompts.</div>`;
+    return;
+  }
+  ARENA.promptIdx = Math.max(0, Math.min(ARENA.promptIdx, prompts.length - 1));
+  const p = prompts[ARENA.promptIdx];
+  const votes = getArenaVotesBucket();
+  const gridVotedCount = Object.values(votes.grid || {}).filter(v => v && v.winner).length;
+  const koVotedCount = Object.values(votes.knockout || {}).filter(v => v && v.champion).length;
+  const manualLoaded = prompts.filter(pr => (pr.candidates || []).some(c => c.contender_id === 'chatgpt_2_6')).length;
+  const lb = ARENA.data.leaderboard || { rankings: [], tier_summary: {} };
+
+  const stripHtml = prompts.map((pr, idx) => {
+    const isVoted = ARENA.mode === 'grid'
+      ? Boolean((votes.grid || {})[pr.id]?.winner)
+      : Boolean((votes.knockout || {})[pr.id]?.champion);
+    return `<button class="arena-pbtn ${idx===ARENA.promptIdx?'active':''} ${isVoted?'voted':''}" data-apidx="${idx}">${String(idx+1).padStart(2,'0')}. ${esc(pr.id.replace(/_/g,' '))} ${isVoted?'✓':''}</button>`;
+  }).join('');
+
+  let bodyHtml = '';
+  if (ARENA.mode === 'grid') {
+    const pick = (votes.grid || {})[p.id] || {};
+    bodyHtml = `
+      <div class="arena-grid">
+        ${(p.candidates || []).map((c, cidx) => {
+          const meta = (m.contenders || {})[c.contender_id] || {};
+          const isW = pick.winner === c.contender_id;
+          const isR = pick.runner_up === c.contender_id;
+          const titleLabel = ARENA.revealed ? esc(meta.label || c.contender_id) : `Model ${esc(c.slot)}`;
+          const badgeHtml = ARENA.revealed
+            ? `<span class="arena-tier ${esc(meta.tier||'cloud')}">${esc(meta.tier||'cloud')}${c.elapsed_sec ? ` · ${c.elapsed_sec}s` : ''}</span>`
+            : `<span class="arena-tier">Blinded</span>`;
+          return `
+            <article class="arena-card ${isW?'is-winner':''} ${isR?'is-runner':''}">
+              <div class="arena-img-wrap" data-arena-zoom="${cidx}">
+                <img src="/file?path=${encodeURIComponent(c.path)}" alt="Model ${esc(c.slot)}" loading="lazy">
+              </div>
+              <div class="arena-card-foot">
+                <div class="arena-card-meta">
+                  <span class="arena-slot">${titleLabel}</span>
+                  ${badgeHtml}
+                </div>
+                <div class="arena-actions">
+                  <button class="${isW?'win-active':''}" data-pick-win="${esc(c.contender_id)}">${isW?'★ Winner':'★ Pick Winner'}</button>
+                  <button class="${isR?'run-active':''}" data-pick-run="${esc(c.contender_id)}">${isR?'2nd Place ✓':'2nd Place'}</button>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else {
+    const ko = ensureKoSession(p);
+    const candById = Object.fromEntries((p.candidates || []).map(c => [c.contender_id, c]));
+    if (ko.done && ko.champion) {
+      const champCand = candById[ko.champion];
+      const meta = (m.contenders || {})[ko.champion] || {};
+      const label = ARENA.revealed ? esc(meta.label || ko.champion) : `Model ${esc(champCand ? champCand.slot : '?')}`;
+      bodyHtml = `
+        <div class="lb-panel">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+            <div><strong>Prompt Knockout Champion:</strong> <span style="color:var(--accent);font-weight:800">${label}</span> (${ko.matches.length} matches decided)</div>
+            <button class="pill" id="koReplayBtn">↻ Replay Bracket for This Prompt</button>
+          </div>
+          ${champCand ? `<div style="margin-top:12px;max-width:460px"><img src="/file?path=${encodeURIComponent(champCand.path)}" style="width:100%;border-radius:10px;border:2px solid var(--accent)"></div>` : ''}
+        </div>
+      `;
+    } else {
+      const leftId = ko.queue[0];
+      const rightId = ko.queue[1];
+      const leftC = candById[leftId];
+      const rightC = candById[rightId];
+      const renderKoSide = (cand, sideKey, sideLabel) => {
+        if (!cand) return '';
+        const meta = (m.contenders || {})[cand.contender_id] || {};
+        const name = ARENA.revealed ? esc(meta.label || cand.contender_id) : `Model ${esc(cand.slot)}`;
+        return `
+          <div class="ko-card">
+            <div class="arena-img-wrap" style="aspect-ratio:1/1" data-arena-zoom="${(p.candidates||[]).indexOf(cand)}">
+              <img src="/file?path=${encodeURIComponent(cand.path)}" alt="${name}">
+            </div>
+            <button class="ko-pick" data-ko-win="${esc(cand.contender_id)}" data-ko-lose="${esc(sideKey==='L'?rightId:leftId)}">
+              Pick ${sideLabel}: ${name}
+            </button>
+          </div>
+        `;
+      };
+      bodyHtml = `
+        <div style="font-size:12px;color:var(--muted)">1v1 Knockout — Round ${ko.roundNum || 1} · ${ko.queue.length + ko.nextRound.length} contenders remaining (click winner or press <strong>1</strong> / <strong>2</strong>)</div>
+        <div class="ko-stage">
+          ${renderKoSide(leftC, 'L', 'Left [1]')}
+          ${renderKoSide(rightC, 'R', 'Right [2]')}
+        </div>
+      `;
+    }
+  }
+
+  let revealHtml = '';
+  if (ARENA.revealed) {
+    const maxPts = Math.max(1, ...(lb.rankings || []).map(r => r.points || 0));
+    const ts = lb.tier_summary || {};
+    revealHtml = `
+      <section class="lb-panel">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+          <h3 style="margin:0">Revealed Leaderboard (${lb.voted_grid_prompts || 0}/${lb.total_prompts || 0} Grid · ${lb.voted_ko_prompts || 0}/${lb.total_prompts || 0} KO)</h3>
+          <div style="display:flex;gap:10px;font-size:12px">
+            <span class="arena-tier cloud">Cloud: ${(ts.cloud||{}).points||0} pts (${(ts.cloud||{}).wins||0} wins)</span>
+            <span class="arena-tier local">Local RTX 4070: ${(ts.local||{}).points||0} pts (${(ts.local||{}).wins||0} wins)</span>
+          </div>
+        </div>
+        <table class="lb-table">
+          <thead><tr><th>#</th><th>Model</th><th>Tier</th><th>Points</th><th>1st</th><th>2nd</th><th>KO W-L</th><th>Categories Won</th></tr></thead>
+          <tbody>
+            ${(lb.rankings || []).map((r, idx) => {
+              const cats = Object.entries(r.by_category || {}).map(([k, v]) => `${k.replace(/_/g,' ')} (${v})`).join(', ') || '—';
+              const pct = Math.round(((r.points || 0) / maxPts) * 100);
+              return `
+                <tr>
+                  <td><strong>${idx+1}</strong></td>
+                  <td><strong>${esc(r.label)}</strong></td>
+                  <td><span class="arena-tier ${esc(r.tier)}">${esc(r.tier)}</span></td>
+                  <td>
+                    <div style="display:flex;align-items:center;gap:8px">
+                      <strong>${r.points}</strong>
+                      <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+                    </div>
+                  </td>
+                  <td>${r.total_prompt_wins}</td>
+                  <td>${r.grid_runner_ups}</td>
+                  <td>${r.ko_match_wins}-${r.ko_match_losses}</td>
+                  <td style="color:var(--muted);font-size:12px">${esc(cats)}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </section>
+    `;
+  }
+
+  main.innerHTML = `
+    <div class="arena-wrap">
+      <div class="arena-bar">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <strong>${esc(m.title)}</strong>
+          <span class="arena-tier">${gridVotedCount}/${prompts.length} Grid Voted · ${koVotedCount}/${prompts.length} KO</span>
+          <span class="arena-tier ${manualLoaded===prompts.length?'local':''}">ChatGPT 2.6 Drop: ${manualLoaded}/${prompts.length}</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="pill ${ARENA.mode==='grid'?'active':''}" id="arenaModeGrid">Grid Blind Pick</button>
+          <button class="pill ${ARENA.mode==='knockout'?'active':''}" id="arenaModeKo">1v1 Knockout</button>
+          <button class="pill ${ARENA.revealed?'active':''}" id="arenaRevealBtn">${ARENA.revealed ? 'Hide Identities' : 'Reveal Leaderboard'}</button>
+          <button class="pill" id="arenaExportBtn">Export Votes JSON</button>
+          <button class="pill" id="arenaResetBtn">Reset Votes</button>
+        </div>
+      </div>
+
+      <div class="arena-prompts-strip">${stripHtml}</div>
+
+      <section class="arena-brief">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <h2>${String(ARENA.promptIdx+1).padStart(2,'0')}. ${esc(p.title)}</h2>
+          <div style="display:flex;gap:6px;align-items:center">
+            <span class="arena-tier">${esc(p.category.replace(/_/g,' '))}</span>
+            ${p.anchor_v1 ? `<span class="arena-tier cloud">v1 anchor</span>` : `<span class="arena-tier local">2026 stress test</span>`}
+            <button class="pill" id="arenaPrevPrompt">← Prev</button>
+            <button class="pill" id="arenaNextPrompt">Next →</button>
+          </div>
+        </div>
+        ${p.trap_note ? `<div class="trap">Trap: ${esc(p.trap_note)}</div>` : ''}
+        <p class="ptext">${esc(p.prompt)}</p>
+      </section>
+
+      ${bodyHtml}
+      ${revealHtml}
+    </div>
+  `;
+
+  main.querySelectorAll('[data-apidx]').forEach(b => b.onclick = () => {
+    ARENA.promptIdx = Number(b.dataset.apidx);
+    renderArena();
+  });
+  main.querySelectorAll('[data-arena-zoom]').forEach(el => el.onclick = () => {
+    openArenaLightbox(p, Number(el.dataset.arenaZoom));
+  });
+  main.querySelectorAll('[data-pick-win]').forEach(b => b.onclick = () => {
+    const cid = b.dataset.pickWin;
+    const cur = (votes.grid || {})[p.id] || {};
+    postArenaVote({ mode: 'grid', prompt_id: p.id, winner: cur.winner === cid ? null : cid });
+  });
+  main.querySelectorAll('[data-pick-run]').forEach(b => b.onclick = () => {
+    const cid = b.dataset.pickRun;
+    const cur = (votes.grid || {})[p.id] || {};
+    postArenaVote({ mode: 'grid', prompt_id: p.id, runner_up: cur.runner_up === cid ? null : cid });
+  });
+  main.querySelectorAll('[data-ko-win]').forEach(b => b.onclick = () => {
+    advanceKnockout(p, b.dataset.koWin, b.dataset.koLose);
+  });
+  const replay = document.getElementById('koReplayBtn');
+  if (replay) replay.onclick = () => {
+    delete ARENA.koSession[p.id];
+    const cands = (p.candidates || []).map(c => c.contender_id);
+    ARENA.koSession[p.id] = { done: false, champion: null, matches: [], queue: cands.slice(), nextRound: [], roundNum: 1 };
+    renderArena();
+  };
+  document.getElementById('arenaModeGrid').onclick = () => { ARENA.mode = 'grid'; renderArena(); };
+  document.getElementById('arenaModeKo').onclick = () => { ARENA.mode = 'knockout'; renderArena(); };
+  document.getElementById('arenaRevealBtn').onclick = () => { ARENA.revealed = !ARENA.revealed; renderArena(); };
+  document.getElementById('arenaPrevPrompt').onclick = () => { ARENA.promptIdx = (ARENA.promptIdx - 1 + prompts.length) % prompts.length; renderArena(); };
+  document.getElementById('arenaNextPrompt').onclick = () => { ARENA.promptIdx = (ARENA.promptIdx + 1) % prompts.length; renderArena(); };
+  document.getElementById('arenaResetBtn').onclick = () => {
+    if (confirm('Reset all Blind Arena votes?')) {
+      ARENA.koSession = {};
+      postArenaVote({ action: 'reset' });
+    }
+  };
+  document.getElementById('arenaExportBtn').onclick = () => {
+    const blob = new Blob([JSON.stringify({ votes: ARENA.data.votes, leaderboard: ARENA.data.leaderboard }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `${m.arena_id || 'arena'}-votes.json`; a.click();
+    URL.revokeObjectURL(url);
+  };
+}
+
+function advanceKnockout(promptObj, winnerId, loserId) {
+  const ko = ensureKoSession(promptObj);
+  ko.matches.push({ winner: winnerId, loser: loserId });
+  ko.queue = ko.queue.slice(2);
+  ko.nextRound.push(winnerId);
+  if (ko.queue.length === 1) {
+    ko.nextRound.push(ko.queue.shift());
+  }
+  if (ko.queue.length === 0) {
+    if (ko.nextRound.length === 1) {
+      ko.champion = ko.nextRound[0];
+      ko.done = true;
+      postArenaVote({ mode: 'knockout', prompt_id: promptObj.id, champion: ko.champion, matches: ko.matches });
+      return;
+    }
+    ko.queue = ko.nextRound;
+    ko.nextRound = [];
+    ko.roundNum = (ko.roundNum || 1) + 1;
+  }
+  renderArena();
 }
 
 document.querySelectorAll('#projectTabs .tab').forEach(t => t.onclick = () => {
@@ -894,7 +1421,10 @@ document.getElementById('bgBtn').onclick = () => {
   document.body.className = BGS[STATE.bgIdx].cls;
   document.getElementById('bgBtn').textContent = BGS[STATE.bgIdx].label;
 };
-document.getElementById('refreshBtn').onclick = fetchData;
+document.getElementById('refreshBtn').onclick = () => {
+  if (STATE.project === 'arena') fetchArena();
+  else fetchData();
+};
 document.getElementById('lbClose').onclick = closeLightbox;
 document.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => {
   STATE.zoom = b.dataset.zoom;
@@ -904,7 +1434,24 @@ document.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => {
   }
 });
 document.addEventListener('keydown', e => {
-  if (!STATE.lb || e.target.tagName === 'INPUT') return;
+  if (e.target.tagName === 'INPUT') return;
+  if (STATE.lb && STATE.lb.arenaPrompt) {
+    const cands = STATE.lb.arenaPrompt.candidates || [];
+    if (e.key === 'Escape') closeLightbox();
+    if (e.key === 'ArrowLeft') openArenaLightbox(STATE.lb.arenaPrompt, (STATE.lb.candIdx - 1 + cands.length) % cands.length);
+    if (e.key === 'ArrowRight') openArenaLightbox(STATE.lb.arenaPrompt, (STATE.lb.candIdx + 1) % cands.length);
+    return;
+  }
+  if (STATE.project === 'arena' && ARENA.mode === 'knockout' && !STATE.lb && ARENA.data?.manifest) {
+    const p = ARENA.data.manifest.prompts[ARENA.promptIdx];
+    const ko = p && ARENA.koSession[p.id];
+    if (ko && !ko.done && ko.queue.length >= 2) {
+      if (e.key === '1') advanceKnockout(p, ko.queue[0], ko.queue[1]);
+      if (e.key === '2') advanceKnockout(p, ko.queue[1], ko.queue[0]);
+    }
+    return;
+  }
+  if (!STATE.lb) return;
   if (e.key === 'Escape') closeLightbox();
   if (e.key.toLowerCase() === 'w') submitReview(STATE.lb.asset_id, STATE.lb.variant_id, STATE.lb.project, 'winner');
   if (e.key.toLowerCase() === 'a') submitReview(STATE.lb.asset_id, STATE.lb.variant_id, STATE.lb.project, 'approved');
@@ -962,6 +1509,10 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
 
+        if parsed.path == "/api/arena":
+            self._send_json(load_arena_payload())
+            return
+
         if parsed.path == "/api/queue":
             proj = (qs.get("project") or [None])[0]
             assets = foundry.load_all_enriched(proj)
@@ -1000,11 +1551,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+        length = int(self.headers.get("Content-Length") or "0")
+        body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+        if parsed.path == "/api/arena/vote":
+            try:
+                self._send_json(save_arena_vote(body))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, code=400)
+            return
         if parsed.path != "/api/review":
             self.send_error(404, "Not found")
             return
-        length = int(self.headers.get("Content-Length") or "0")
-        body = json.loads(self.rfile.read(length).decode("utf-8"))
         try:
             saved = foundry.save_review(
                 asset_id=body["asset_id"],

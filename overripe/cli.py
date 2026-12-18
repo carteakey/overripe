@@ -10,6 +10,7 @@
   audit           audit trailer still-frame sets and build contact sheets
   imgcart         pull reserved personal photos from ImgCart or push stylized outputs back (private)
   foundry         run the Asset Foundry review dashboard, manifests, spend monitor, and Batch 1K waves
+  arena           run the MKBHD-style Blind Image Model Shootout Arena (run, import-manual, export, score)
 
 `overripe <workflow> --help` for its options.
 """
@@ -29,6 +30,7 @@ WORKFLOWS = {
     "audit": "overripe.workflows.audit",
     "imgcart": "overripe.workflows.imgcart",
     "foundry": "overripe.workflows.foundry",
+    "arena": "overripe.workflows.arena",
 }
 
 

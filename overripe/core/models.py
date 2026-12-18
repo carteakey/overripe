@@ -11,6 +11,7 @@ TOKEN_RATES: Dict[str, Tuple[float, float]] = {
     "gemini-2.5-flash-image":         (0.30, 2.50),
     "gemini-3.1-flash-lite-preview":  (0.25, 1.50),
     "gemini-3.1-flash-image-preview": (0.50, 3.00),
+    "gemini-3.1-flash-image":         (0.50, 3.00),
     "gemini-3-pro-image-preview":     (2.00, 12.00),
     "gemini-3-pro-image-preview-2k":  (2.00, 12.00),
     "gemini-nano-banana-3":           (1.50, 7.50),
@@ -29,6 +30,7 @@ TOKEN_RATES: Dict[str, Tuple[float, float]] = {
 IMAGE_OUTPUT_PRICE: Dict[str, float] = {
     "gemini-2.5-flash-image":         0.039,
     "gemini-3.1-flash-image-preview": 0.067,
+    "gemini-3.1-flash-image":         0.067,
     "gemini-3-pro-image-preview":     0.134,
     "gemini-3-pro-image-preview-2k":  0.134,
     "gemini-nano-banana-3":           0.0336,

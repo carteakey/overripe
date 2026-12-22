@@ -87,3 +87,28 @@ Combine the exact strengths of Option 1 + Option 2 + Option 3's QA metrics into 
 4. **Automated Post-Assembly QA -> Option 3 DIS Optical-Flow Gate + Deterministic Source Fades:**
    - Re-apply original source fade-in/fade-out brightness envelopes deterministically in post assembly (keeping all AI keyframes full-brightness).
    - Run OpenCV DIS optical-flow QA (`border_rad` excess zoom + `grid_cos` motion alignment + fixed matte check) automatically on every clip so any drifting shot is flagged before final mux.
+
+---
+
+## 7. v3 Hybrid Production Results (Completed 2026-12-22 via Gemini Helium DAG)
+
+Executed the 3-stage Orcherd DAG on **`Gemini Helium (High)`** (`task-91bc267aac15` → `task-d4e79a146de3` → `task-16e7fdef5f7f`), producing the full 2,577-frame **Logan Trailer v3 Hybrid (`ghibli-full` 1080p)** for **`$19.57 USD` (`$27.14 CAD`)** — **32% cheaper than v2 (`$28.76 USD`)** and `$8.43 USD` under the `$28.00 USD` cap.
+
+### Production Spend & Routing Summary (68 Vertex Calls)
+- **Stage 1 (`v3-helium-director`, `$0.17 USD`):** `gemini-4-neon` (`VideoMetadata(fps=8.0)`) across 33 shots + per-frame source fade envelopes (`16` fade-in, `9` fade-out) -> routed 20 `GRIDLOCK_ACTION` + 13 `VEO_PORTRAIT`.
+- **Stage 2 (`v3-helium-gridlock`, `$6.89 USD`):** 43 new NB3 4K `2×3` grids (`4992×3328`, `100%` auto-detected dividers, de-fade normalized) across 15 new + 2 reused (`S13`, `S34`) shots; 3 shots (`seg_043_S25`, `seg_051_S33`, `seg_067_S49`) auto-handed off to Stage 3 via `fallback_to_veo.json` on `IMAGE_PROHIBITED_CONTENT`.
+- **Stage 3 (`v3-helium-assemble`, `$12.50 USD`):** 4 chained NB3 2K end keyframes (`$0.50`) + 14 Veo 3.1 Full 1080p video-only calls (`$12.00`, incl. `$0.80` for one lost disk-full write on `S19`); reused `seg_028_S16` (Opt 1), `seg_089_S65` (v2 fallback), and `seg_036_S21` via Option 3 bidirectional DIS optical-flow warp.
+
+### Measured `v2` → `v3 Hybrid` DIS Optical-Flow QA (`qa_v2_vs_v3_metrics.json`)
+| Subset | Shots | `shot_avg_grid_cos` (`v2 → v3`) | `rad_err_vs_src` (`v2 → v3`) |
+|---|---:|---:|---:|
+| **`all_33_shots`** | 33 | `0.1954 → 0.5445` (**`+179%`**) | `0.6130 → 0.6585 px/f` |
+| **`gridlock_17`** | 17 | `0.2628 → 0.7668` (**`+0.5040`**) | `0.5603 → 0.1231 px/f` (**`-78.03%`**) |
+| **`veo_portrait_13`** | 13 | `0.2294 → 0.3822` (**`+0.1529`**) | `0.5221 → 0.8745 px/f` *(2 moving-bg outliers: `S22`, `S26`)* |
+| **`fallback_3`** | 3 | `-0.3338 → -0.0122` (`+0.3216`) | `1.3053 → 2.7568 px/f` *(`S33` single-end retry)* |
+
+- **Final Deliverable:** `data/output/logan_v3/final/logan_trailer_v3_hybrid_ghibli_1080p.mp4` (`1920×1080`, `23.976fps`, `2,577/2,577f`, max letterbox bar luma `0.0520/255`, `100%` black-frame match on `overripe audit`).
+- **Asset Foundry IDs:** `OVR-LOGAN-V3-HYBRID` (`v01..v03`), `OVR-LOGAN-V3-AUDIT` (`v01..v02`), `OVR-LOGAN-V3-GRIDLOCK-SHEETS` (`v01`).
+- **Known Minor Blemishes:** `seg_008_S05` (brief open-mouth grimace in Veo) and `seg_051_S33` (single-end-frame fallback starts turned away; swappable with v2 clip at `$0`).
+
+For the full cross-generation reference comparing every approach from v1 through v3 Hybrid and local GPU V2V, see `docs/trailer-restyle-approaches.md`.

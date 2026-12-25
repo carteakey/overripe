@@ -20,6 +20,7 @@ TOKEN_RATES: Dict[str, Tuple[float, float]] = {
     "gemini-nano-banana-3-8k":        (1.50, 7.50),
     "gemini-3-flash-preview":         (0.50, 3.00),
     "gemini-3.8-flash":               (0.50, 3.00),
+    "gemini-4-neon":                  (0.50, 3.00),
     "gemini-3.1-pro":                 (2.00, 12.00),
     "gemini-3.1-pro-preview":         (2.00, 12.00),
     "gpt-image-1.5":                  (5.00, 10.00),
@@ -44,6 +45,7 @@ IMAGE_OUTPUT_PRICE: Dict[str, float] = {
 }
 
 # Veo: per-second price at 720p/1080p ("Standard" resolution in the pricing doc).
+# Rates in VEO_RATE_PER_SEC reflect audio-on generation (generate_audio=True).
 VEO_RATE_PER_SEC: Dict[str, float] = {
     "veo-3.1-fast-generate-001":     0.15,
     "veo-3.1-generate-001":          0.40,
@@ -54,6 +56,24 @@ VEO_RATE_PER_SEC: Dict[str, float] = {
     "veo-3.0-generate-001":          0.40,
     "veo-2.0-generate-001":          0.35,
 }
+
+# Video-only Veo rates when generate_audio=False.
+VEO_RATE_PER_SEC_NO_AUDIO: Dict[str, float] = {
+    "veo-3.1-fast-generate-001":     0.10,
+    "veo-3.1-generate-001":          0.20,
+    "veo-3.1-lite-generate-001":     0.05,
+    "veo-3.1-fast-generate-preview": 0.10,
+    "veo-3.1-generate-preview":      0.20,
+    "veo-3.0-fast-generate-001":     0.10,
+    "veo-3.0-generate-001":          0.20,
+    "veo-2.0-generate-001":          0.35,
+}
+
+
+def veo_rate_per_sec(model_id: str, *, generate_audio: bool = True) -> Optional[float]:
+    """Return per-second Veo USD price parameterized by `generate_audio`."""
+    table = VEO_RATE_PER_SEC if generate_audio else VEO_RATE_PER_SEC_NO_AUDIO
+    return table.get(model_id)
 
 # Gemini Batch API bills at 50% of interactive rates. Apply to both token and
 # image costs for any call routed through client.batches.*.
@@ -121,14 +141,20 @@ class UsageMetrics:
         with self._lock:
             self.descriptions_generated += 1
 
-    def add_video(self, model_id: str, seconds: float, is_batch: bool = False):
+    def add_video(self, model_id: str, seconds: float, is_batch: bool = False, *, generate_audio: bool = True):
         # Veo is not supported by the Batch API today, so is_batch is accepted
         # for API symmetry but should never be True in practice.
         key = _bucket_key(model_id, is_batch)
         with self._lock:
-            bucket = self.videos_by_model.setdefault(key, {"count": 0, "seconds": 0.0})
+            bucket = self.videos_by_model.setdefault(
+                key, {"count": 0, "seconds": 0.0, "audio_seconds": 0.0, "no_audio_seconds": 0.0}
+            )
             bucket["count"] += 1
             bucket["seconds"] += seconds
+            if generate_audio:
+                bucket["audio_seconds"] = bucket.get("audio_seconds", 0.0) + seconds
+            else:
+                bucket["no_audio_seconds"] = bucket.get("no_audio_seconds", 0.0) + seconds
 
     @property
     def total_images(self) -> int:
@@ -173,12 +199,18 @@ class UsageMetrics:
             total += n * rate * mult
         for key, bucket in self.videos_by_model.items():
             base, is_batch = _split_key(key)
-            rate = VEO_RATE_PER_SEC.get(base)
-            if rate is None:
+            rate_audio = veo_rate_per_sec(base, generate_audio=True)
+            rate_no_audio = veo_rate_per_sec(base, generate_audio=False)
+            if rate_audio is None and rate_no_audio is None:
                 logging.debug(f"No video rate known for {key}; excluded from cost.")
                 continue
             mult = BATCH_MULT if is_batch else 1.0
-            total += bucket["seconds"] * rate * mult
+            if "audio_seconds" in bucket or "no_audio_seconds" in bucket:
+                a_secs = float(bucket.get("audio_seconds", 0.0))
+                n_secs = float(bucket.get("no_audio_seconds", 0.0))
+                total += (a_secs * (rate_audio or 0.0) + n_secs * (rate_no_audio or rate_audio or 0.0)) * mult
+            else:
+                total += bucket["seconds"] * (rate_audio or 0.0) * mult
         return total
 
     def __str__(self):

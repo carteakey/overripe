@@ -134,34 +134,26 @@ def _path_allowed(target: Path) -> bool:
 
 
 def _spend_snapshot() -> dict:
-    entries = spend_report.load_entries("2026-12-15", spend_report.DEFAULT_FX)
-    total_usd = sum(e["usd"] for e in entries)
-    total_cad = sum(e["cad"] for e in entries)
-    total_imgs = sum(e["images"] for e in entries)
-    by_src: dict[str, dict] = {}
-    for e in entries:
-        b = by_src.setdefault(e["source"], {"images": 0, "usd": 0.0, "cad": 0.0})
-        b["images"] += e["images"]
-        b["usd"] += e["usd"]
-        b["cad"] += e["cad"]
-    today = datetime.date.today()
-    days_left = max(0, (spend_report.EXPIRY_DATE - today).days)
-    safe_cap_usd = 248.0
-    safe_cap_cad = round(safe_cap_usd * spend_report.DEFAULT_FX, 2)
-    return {
-        "credit_cad": spend_report.CREDIT_CAD_START,
-        "credit_usd": round(spend_report.CREDIT_CAD_START / spend_report.DEFAULT_FX, 2),
-        "safe_cap_usd": safe_cap_usd,
-        "safe_cap_cad": safe_cap_cad,
-        "spent_usd": round(total_usd, 2),
-        "spent_cad": round(total_cad, 2),
-        "remaining_cad": round(spend_report.CREDIT_CAD_START - total_cad, 2),
-        "remaining_usd": round((spend_report.CREDIT_CAD_START - total_cad) / spend_report.DEFAULT_FX, 2),
-        "images": total_imgs,
-        "days_left": days_left,
-        "expiry": spend_report.EXPIRY_DATE.isoformat(),
-        "by_source": by_src,
+    rep = spend_report.compute_spend_report(since_date="2026-12-15", fx=spend_report.DEFAULT_FX)
+    anc = rep.get("anchor")
+    out = {
+        "credit_cad": rep["credit_cad"],
+        "credit_usd": rep["credit_usd"],
+        "safe_cap_usd": rep["safe_cap_usd"],
+        "safe_cap_cad": rep["safe_cap_cad"],
+        "spent_usd": rep["local_spent_usd"],
+        "spent_cad": rep["local_spent_cad"],
+        "remaining_cad": anc["anchored_remaining_cad"] if anc else rep["local_remaining_cad"],
+        "remaining_usd": anc["anchored_remaining_usd"] if anc else rep["local_remaining_usd"],
+        "local_remaining_cad": rep["local_remaining_cad"],
+        "local_remaining_usd": rep["local_remaining_usd"],
+        "images": rep["images"],
+        "days_left": rep["days_left"],
+        "expiry": rep["expiry"],
+        "by_source": rep["by_source"],
+        "anchor": anc,
     }
+    return out
 
 
 DASHBOARD_HTML = r"""<!doctype html>
@@ -314,11 +306,21 @@ DASHBOARD_HTML = r"""<!doctype html>
   .act.on-approved { background: var(--green); color: #052e16; border-color: var(--green); }
   .act.on-revise { background: var(--purple); color: #150b29; border-color: var(--purple); }
   .act.on-rejected { background: var(--red); color: #fff; border-color: var(--red); }
+  .note-row { display: flex; align-items: center; gap: 6px; }
   .note-input {
-    width: 100%; background: #12141d; border: 1px solid var(--border); color: var(--text);
+    flex: 1; min-width: 0; background: #12141d; border: 1px solid var(--border); color: var(--text);
     border-radius: 6px; padding: 5px 8px; font-size: 12px;
   }
   .note-input:focus { outline: none; border-color: var(--purple); }
+  .note-status { font-size: 10px; color: var(--muted); white-space: nowrap; min-width: 40px; text-align: right; }
+  .note-status.saving { color: var(--accent); }
+  .note-status.saved { color: var(--green); }
+  .note-status.err { color: var(--red); }
+  .playtest-link {
+    color: var(--green); background: rgba(34,197,94,0.12); border: 1px solid rgba(34,197,94,0.35);
+    padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; text-decoration: none;
+  }
+  .playtest-link:hover { background: rgba(34,197,94,0.22); }
   .empty { text-align: center; padding: 48px; color: var(--muted); }
   /* Lightbox */
   .modal {
@@ -512,12 +514,15 @@ DASHBOARD_HTML = r"""<!doctype html>
     <div class="spacer"></div>
     <div id="statusPills" style="display:flex;gap:5px;flex-wrap:wrap">
       <button class="pill active" data-st="all">All</button>
+      <button class="pill" data-st="unreviewed">Unreviewed</button>
+      <button class="pill" data-st="reviewed">Reviewed</button>
       <button class="pill" data-st="pending">Pending</button>
       <button class="pill" data-st="winner">★ Winners</button>
       <button class="pill" data-st="approved">Approved</button>
       <button class="pill" data-st="revise">↻ Revise</button>
       <button class="pill" data-st="rejected">Rejected</button>
     </div>
+    <button class="pill" id="bulkWaveBtn" title="Bulk mark currently visible pending variants as reviewed (approved)">✓ Mark wave reviewed</button>
     <button class="pill active" id="viewBtn" title="Toggle Hierarchical Tree vs Flat list">View: Tree</button>
     <button class="pill" id="sbBtn" title="Toggle entity hierarchy sidebar">☰ Sidebar</button>
     <button class="pill" id="bgBtn" title="Cycle preview backdrop">BG: Checker</button>
@@ -603,9 +608,15 @@ async function fetchData() {
 
 function renderSpend() {
   const s = DATA.spend || {};
-  const pct = Math.min(100, Math.max(0.5, ((s.spent_cad || 0) / (s.safe_cap_cad || 344)) * 100));
+  const anc = s.anchor || null;
+  const shownSpent = anc ? (anc.anchored_spent_cad || 0) : (s.spent_cad || 0);
+  const creditCad = s.credit_cad || 415.91;
+  const pct = Math.min(100, Math.max(0.5, (shownSpent / creditCad) * 100));
+  const detail = anc
+    ? `<strong>$${shownSpent.toFixed(2)} CAD</strong> <span style="color:var(--muted)">GCP / $${creditCad.toFixed(2)} credit · $${(anc.available_after_reserve_cad||0).toFixed(2)} avail (est $${(s.spent_cad||0).toFixed(2)})</span>`
+    : `<strong>$${(s.spent_cad||0).toFixed(2)} CAD</strong> <span style="color:var(--muted)">/ $${(s.safe_cap_cad||344).toFixed(0)} safe cap ($${creditCad.toFixed(2)} credit)</span>`;
   document.getElementById('spendBar').innerHTML = `
-    <div><strong>$${(s.spent_cad||0).toFixed(2)} CAD</strong> <span style="color:var(--muted)">/ $${(s.safe_cap_cad||344).toFixed(0)} safe cap ($${(s.credit_cad||355.92).toFixed(2)} credit)</span></div>
+    <div>${detail}</div>
     <div class="spend-track"><div class="spend-fill" style="width:${pct}%"></div></div>
     <div style="color:var(--muted)">${s.images||0} imgs · <strong>${s.days_left??9}d</strong> left (${esc(s.expiry)})</div>
   `;
@@ -638,8 +649,16 @@ function copyText(text, el) {
   }
 }
 
+function statusMatches(status) {
+  const st = status || 'pending';
+  if (STATE.status === 'all') return true;
+  if (STATE.status === 'reviewed') return st !== 'pending';
+  if (STATE.status === 'unreviewed') return st === 'pending';
+  return st === STATE.status;
+}
+
 function variantMatches(a, v, q, matchParent) {
-  if (STATE.status !== 'all' && v.review.status !== STATE.status) return false;
+  if (!statusMatches(v.review.status)) return false;
   if (!q || matchParent) return true;
   return [v.variant_id, v.label, v.prompt, v.review.note].join(' ').toLowerCase().includes(q);
 }
@@ -774,6 +793,7 @@ function renderAssets() {
     }
     main.innerHTML = roots.map(r => {
       const ext = r.external_url ? `<a class="ext-link" href="${esc(r.external_url)}" target="_blank">Sprite Studio ↗</a>` : '';
+      const playtest = r.playtest_url ? `<a class="playtest-link" href="${esc(r.playtest_url)}" target="_blank">Playtest / Compare ↗</a>` : '';
       const isCol = !!STATE.collapsed[r.id];
       const st = r.stats || {};
       const children = r._visibleChildren || [];
@@ -806,6 +826,7 @@ function renderAssets() {
               ${st.anim_count ? `<span class="rollup-pill anim">${st.anim_count} anims</span>` : ''}
               ${st.var_groups ? `<span class="rollup-pill vars">${st.var_groups} var pack</span>` : ''}
               ${st.winners ? `<span class="rollup-pill win">★ ${st.winners}</span>` : ''}
+              ${playtest}
               ${ext}
             </div>
           </div>
@@ -837,8 +858,9 @@ function renderAssets() {
   }
 
   main.innerHTML = filtered.map(a => {
-    const vars = a.variants.filter(v => STATE.status === 'all' || v.review.status === STATE.status);
+    const vars = a.variants.filter(v => statusMatches(v.review.status));
     const ext = a.external_url ? `<a class="ext-link" href="${esc(a.external_url)}" target="_blank">Sprite Studio ↗</a>` : '';
+    const playtest = a.playtest_url ? `<a class="playtest-link" href="${esc(a.playtest_url)}" target="_blank">Playtest / Compare ↗</a>` : '';
     return `
       <section class="asset-shelf">
         <div class="shelf-head">
@@ -851,6 +873,7 @@ function renderAssets() {
           </div>
           <div class="shelf-meta">
             <span>${vars.length} variant(s)</span>
+            ${playtest}
             ${ext}
           </div>
         </div>
@@ -887,12 +910,53 @@ function bindCardEvents(main) {
     btn.onclick = () => submitReview(btn.dataset.aid, btn.dataset.vid, btn.dataset.proj, btn.dataset.status);
   });
   main.querySelectorAll('.note-input').forEach(inp => {
-    const saveNote = () => {
-      const curStatus = inp.dataset.status === 'pending' && inp.value.trim() ? 'revise' : inp.dataset.status;
-      submitReview(inp.dataset.aid, inp.dataset.vid, inp.dataset.proj, curStatus, inp.value.trim());
+    let debounceTimer = null;
+    let lastSaved = inp.value.trim();
+    const statusEl = inp.parentElement && inp.parentElement.querySelector('.note-status');
+    const setNoteState = (label, cls) => {
+      if (!statusEl) return;
+      statusEl.textContent = label;
+      statusEl.className = 'note-status' + (cls ? ' ' + cls : '');
     };
-    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } };
-    inp.onblur = saveNote;
+    const saveNote = async () => {
+      if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+      const val = inp.value.trim();
+      if (val === lastSaved) return;
+      const curStatus = inp.dataset.status === 'pending' && val ? 'revise' : inp.dataset.status;
+      setNoteState('Saving…', 'saving');
+      try {
+        const res = await fetch('/api/review', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            asset_id: inp.dataset.aid,
+            variant_id: inp.dataset.vid,
+            project: inp.dataset.proj,
+            status: curStatus,
+            note: val,
+          }),
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        lastSaved = val;
+        inp.dataset.status = curStatus;
+        // Keep in-memory state synced without re-rendering & losing cursor focus
+        const pair = findPair(inp.dataset.aid, inp.dataset.vid);
+        if (pair.v && pair.v.review) {
+          pair.v.review.note = val;
+          pair.v.review.status = curStatus;
+        }
+        setNoteState('Saved', 'saved');
+      } catch (err) {
+        setNoteState('Error', 'err');
+      }
+    };
+    inp.oninput = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      setNoteState('…', 'saving');
+      debounceTimer = setTimeout(saveNote, 600);
+    };
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); saveNote(); } };
+    inp.onblur = () => { saveNote(); };
   });
 }
 
@@ -922,15 +986,18 @@ function renderVariantCard(a, v) {
           <span class="vlabel">${esc(v.label)}</span>
           <span class="vid copy-id" data-copy="${esc(v.variant_id)}" title="Click to copy Variant ID">${esc(v.variant_id)}</span>
         </div>
-        <div class="vmeta">${v.width||'?'}×${v.height||'?'} · ${esc(v.model)} · $${(v.cost_usd||0).toFixed(3)}</div>
+        <div class="vmeta">${v.width||'?'}×${v.height||'?'} · ${esc(v.model)} · $${(v.cost_usd||0).toFixed(3)}${v.playtest_url ? ` · <a class="ext-link" href="${esc(v.playtest_url)}" target="_blank">Compare ↗</a>` : ''}</div>
         <div class="actions">
           <button class="act ${st==='winner'?'on-winner':''}" data-proj="${esc(a.project)}" data-aid="${esc(a.id)}" data-vid="${esc(v.variant_id)}" data-status="winner">★ Win</button>
           <button class="act ${st==='approved'?'on-approved':''}" data-proj="${esc(a.project)}" data-aid="${esc(a.id)}" data-vid="${esc(v.variant_id)}" data-status="approved">✓ OK</button>
           <button class="act ${st==='revise'?'on-revise':''}" data-proj="${esc(a.project)}" data-aid="${esc(a.id)}" data-vid="${esc(v.variant_id)}" data-status="revise">↻ Fix</button>
           <button class="act ${st==='rejected'?'on-rejected':''}" data-proj="${esc(a.project)}" data-aid="${esc(a.id)}" data-vid="${esc(v.variant_id)}" data-status="rejected">✕ No</button>
         </div>
-        <input class="note-input" data-proj="${esc(a.project)}" data-aid="${esc(a.id)}" data-vid="${esc(v.variant_id)}" data-status="${esc(st)}"
-               placeholder="Revision note (Enter to save)…" value="${esc(v.review.note || '')}">
+        <div class="note-row">
+          <input class="note-input" data-proj="${esc(a.project)}" data-aid="${esc(a.id)}" data-vid="${esc(v.variant_id)}" data-status="${esc(st)}"
+                 placeholder="Revision note (auto-saves)…" value="${esc(v.review.note || '')}">
+          <span class="note-status">${v.review.note ? 'Saved' : ''}</span>
+        </div>
       </div>
     </div>
   `;
@@ -1498,6 +1565,31 @@ document.getElementById('bgBtn').onclick = () => {
   document.body.className = BGS[STATE.bgIdx].cls;
   document.getElementById('bgBtn').textContent = BGS[STATE.bgIdx].label;
 };
+document.getElementById('bulkWaveBtn').onclick = async () => {
+  const cards = [...document.querySelectorAll('#main .note-input')];
+  const pendingItems = cards
+    .filter(el => (el.dataset.status || 'pending') === 'pending')
+    .map(el => ({ asset_id: el.dataset.aid, variant_id: el.dataset.vid, project: el.dataset.proj }));
+  if (!pendingItems.length) {
+    alert('No unreviewed/pending variants are currently visible.');
+    return;
+  }
+  const label = STATE.q.trim() ? ` matching "${STATE.q.trim()}"` : '';
+  if (!confirm(`Mark ${pendingItems.length} visible pending variant(s)${label} as reviewed (approved)? Winners & revisions are preserved.`)) {
+    return;
+  }
+  const res = await fetch('/api/review/bulk', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: pendingItems, status: 'approved', only_if_pending: true }),
+  });
+  const out = await res.json();
+  if (!out.ok) {
+    alert('Bulk review failed: ' + (out.error || res.status));
+    return;
+  }
+  await fetchData();
+};
 document.getElementById('refreshBtn').onclick = () => {
   if (STATE.project === 'arena') fetchArena();
   else fetchData();
@@ -1637,6 +1729,31 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/arena/vote":
             try:
                 self._send_json(save_arena_vote(body))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, code=400)
+            return
+        if parsed.path == "/api/review/bulk":
+            try:
+                items = list(body.get("items") or [])
+                if not items and (body.get("wave") or body.get("project")):
+                    rows = foundry.query_assets(
+                        project=body.get("project") or None,
+                        wave=body.get("wave") or None,
+                    )
+                    for a in rows:
+                        for v in a["variants"]:
+                            items.append({
+                                "asset_id": a["asset_id"],
+                                "variant_id": v["variant_id"],
+                                "project": a["project"],
+                            })
+                result = foundry.bulk_update_reviews(
+                    items,
+                    status=str(body.get("status") or "approved"),
+                    note=str(body.get("note") or ""),
+                    only_if_pending=bool(body.get("only_if_pending", True)),
+                )
+                self._send_json({"ok": True, **result})
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, code=400)
             return

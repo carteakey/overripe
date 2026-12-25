@@ -41,6 +41,17 @@ from overripe.core.catalog import (
     supports_sampling_params,
 )
 from overripe.core.client import client_for_model, is_vertex_client
+from overripe.core.vertex_guard import (
+    ClientRefresher,
+    OAUTH_REFRESH_INTERVAL_SEC,
+    VERTEX_BATCH_MAX_ROW_BYTES,
+    check_disk_space,
+    compact_image_for_batch,
+    is_auth_error,
+    save_image_bytes,
+    validate_batch_jsonl_row_sizes,
+    validate_nb3_params,
+)
 
 REGISTRY_FILENAME = "batch_jobs.json"
 
@@ -201,11 +212,19 @@ _DIRECT_MIME_TYPES = {
 
 
 def _prepare_frame_file(frame_path: str, work_dir: str, key: str) -> Tuple[str, str, str]:
-    """Ensure a local frame file is in a Gemini-supported format. Returns (local_path, mime_type, ext)."""
+    """Ensure a local frame file is in a Gemini-supported format and within Vertex Batch limits.
+
+    Returns (local_path, mime_type, ext).
+    """
     ext = os.path.splitext(frame_path)[1].lower()
     mime = _DIRECT_MIME_TYPES.get(ext)
     if mime is not None:
-        return frame_path, mime, ext
+        compact_path, compact_mime, compact_ext = compact_image_for_batch(
+            frame_path,
+            max_bytes=VERTEX_BATCH_MAX_ROW_BYTES,
+            dest_dir=work_dir,
+        )
+        return str(compact_path), compact_mime, compact_ext
 
     if ext in (".heic", ".heif"):
         try:
@@ -218,7 +237,12 @@ def _prepare_frame_file(frame_path: str, work_dir: str, key: str) -> Tuple[str, 
     out_path = os.path.join(work_dir, f"{key}.png")
     with Image.open(frame_path) as img:
         img.save(out_path, format="PNG")
-    return out_path, "image/png", ".png"
+    compact_path, compact_mime, compact_ext = compact_image_for_batch(
+        out_path,
+        max_bytes=VERTEX_BATCH_MAX_ROW_BYTES,
+        dest_dir=work_dir,
+    )
+    return str(compact_path), compact_mime, compact_ext
 
 
 def _encode_frame_inline(frame_path: str) -> Tuple[str, str]:
@@ -414,7 +438,11 @@ def _submit_vertex_batch(
     with open(jsonl_path, "w", encoding="utf-8") as f:
         for rec in lines:
             f.write(json.dumps(rec) + "\n")
-    logging.info(f"Batch (Vertex): wrote {len(lines)} requests to {jsonl_path}")
+    max_row = validate_batch_jsonl_row_sizes(jsonl_path)
+    logging.info(
+        f"Batch (Vertex): wrote {len(lines)} requests to {jsonl_path} "
+        f"(max row={max_row / 1024:.1f} KB)"
+    )
 
     input_gcs_uri = f"{gcs_base}/batch_input.jsonl"
     dest_gcs_uri = f"{gcs_base}/output/"
@@ -555,6 +583,25 @@ def poll_batch_job(
     errors raises QuotaExceededError so main.py's handler triggers.
     """
     poll_client = _client_for_job(client, job_name, model_id=model_id)
+    api = getattr(poll_client, "_api_client", None)
+    vertex_project = getattr(api, "project", None)
+    vertex_location = getattr(api, "location", None)
+
+    def _refresh_client():
+        if is_vertex_client(poll_client) and isinstance(vertex_project, str) and vertex_project:
+            from overripe.core.client import get_genai_client
+            return get_genai_client(
+                use_vertexai=True,
+                project=vertex_project,
+                location=vertex_location or "global",
+            )
+        return poll_client
+
+    refresher = ClientRefresher(
+        poll_client,
+        client_factory=_refresh_client if is_vertex_client(poll_client) else None,
+        refresh_interval_sec=OAUTH_REFRESH_INTERVAL_SEC,
+    )
     deadline = time.time() + max_wait_hours * 3600
     registry_key = None
     registry: Dict[str, Dict[str, Any]] = {}
@@ -568,9 +615,15 @@ def poll_batch_job(
     while True:
         if time.time() > deadline:
             raise BatchJobFailed(f"Batch job {job_name} exceeded {max_wait_hours}h wait.")
+        poll_client = refresher.maybe_refresh()
         try:
             job = poll_client.batches.get(name=job_name)
         except Exception as e:
+            if is_auth_error(e):
+                logging.warning(f"Batch poll auth error (refreshing OAuth client): {e}")
+                poll_client = refresher.force_refresh()
+                time.sleep(5)
+                continue
             msg = str(e).lower()
             if "quota" in msg or "per day" in msg:
                 raise QuotaExceededError(f"Quota hit while polling batch {job_name}: {e}")
@@ -733,14 +786,12 @@ def process_batch_results(
         orig_index = item["original_frame_index"]
         out_name = f"stylized_{orig_index:06d}.png"
         out_path = os.path.join(output_dir, out_name)
-        with open(out_path, "wb") as f:
-            f.write(img_bytes)
+        save_image_bytes(out_path, img_bytes)
 
         # Content-addressable cache (matches sync stylizer naming).
         frame_hash = get_file_hash(item["frame_path"])
         cache_path = os.path.join(cache_dir, f"{frame_hash}_{model_slug}.png")
-        with open(cache_path, "wb") as f:
-            f.write(img_bytes)
+        save_image_bytes(cache_path, img_bytes)
 
         results.append({"path": out_path, "original_frame_index": orig_index})
 

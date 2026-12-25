@@ -19,12 +19,15 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
+import fcntl
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 STATE_DIR = Path.home() / ".local/state/vertex-sprint"
 MANIFEST_DIR = STATE_DIR / "manifests"
@@ -43,43 +46,146 @@ def _now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
+@contextlib.contextmanager
+def _file_lock(lock_path: Path, *, shared: bool = False) -> Iterator[None]:
+    """Acquire a cross-process sidecar `flock` lock."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+    with open(lock_path, "a+", encoding="utf-8") as lf:
+        fcntl.flock(lf.fileno(), mode)
+        try:
+            yield
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+
+def _manifest_path(project: str) -> Path:
+    return MANIFEST_DIR / f"{project}.json"
+
+
+def _manifest_lock_path(project: str) -> Path:
+    return MANIFEST_DIR / f"{project}.json.lock"
+
+
+def _reviews_lock_path() -> Path:
+    return REVIEWS_PATH.parent / "reviews.lock"
+
+
 def _atomic_write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    payload = json.dumps(data, indent=2) + "\n"
+    tmp_name: Optional[str] = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(path.parent),
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_f:
+            tmp_name = tmp_f.name
+            tmp_f.write(payload)
+            tmp_f.flush()
+            os.fsync(tmp_f.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+        raise
 
 
-def load_manifest(project: str) -> Dict[str, Any]:
-    path = MANIFEST_DIR / f"{project}.json"
+def _load_manifest_unlocked(project: str) -> Dict[str, Any]:
+    path = _manifest_path(project)
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
     return {"project": project, "updated_at": _now_iso(), "assets": []}
 
 
-def save_manifest(project: str, data: Dict[str, Any]) -> Path:
+def _save_manifest_unlocked(project: str, data: Dict[str, Any]) -> Path:
     data["updated_at"] = _now_iso()
-    path = MANIFEST_DIR / f"{project}.json"
+    path = _manifest_path(project)
     _atomic_write_json(path, data)
     return path
 
 
-def load_reviews() -> Dict[str, Dict[str, Any]]:
+def load_manifest(project: str) -> Dict[str, Any]:
+    with _file_lock(_manifest_lock_path(project), shared=True):
+        return _load_manifest_unlocked(project)
+
+
+def save_manifest(project: str, data: Dict[str, Any]) -> Path:
+    with _file_lock(_manifest_lock_path(project), shared=False):
+        return _save_manifest_unlocked(project, data)
+
+
+def _load_reviews_unlocked() -> Dict[str, Dict[str, Any]]:
     if REVIEWS_PATH.exists():
         return json.loads(REVIEWS_PATH.read_text(encoding="utf-8"))
     return {}
 
 
-def save_review(
+def load_reviews() -> Dict[str, Dict[str, Any]]:
+    with _file_lock(_reviews_lock_path(), shared=True):
+        return _load_reviews_unlocked()
+
+
+VALID_REVIEW_STATUSES = ("pending", "winner", "approved", "revise", "rejected")
+
+
+def asset_approval_status(
+    asset_id: str,
+    reviews: Optional[Dict[str, Dict[str, Any]]] = None,
+    *,
+    accepted_statuses: Sequence[str] = ("winner", "approved"),
+) -> Optional[Dict[str, Any]]:
+    """Return the winning/approved review entry across *any* variant of `asset_id`.
+
+    Avoids brittle hardcoded `-v01` lookups when `-v02` or higher is the approved variant.
+    Prefers `"winner"` over `"approved"`, breaking ties by latest `updated_at`.
+    """
+    revs = load_reviews() if reviews is None else reviews
+    matches = [
+        rec for vid, rec in revs.items()
+        if (rec.get("asset_id") == asset_id or vid.startswith(f"{asset_id}-"))
+        and rec.get("status") in accepted_statuses
+    ]
+    if not matches:
+        return None
+    matches.sort(
+        key=lambda r: (
+            0 if r.get("status") == "winner" else 1,
+            "" if not r.get("updated_at") else r["updated_at"],
+        ),
+        reverse=False,
+    )
+    winners = [m for m in matches if m.get("status") == "winner"]
+    if winners:
+        return max(winners, key=lambda r: r.get("updated_at") or "")
+    return max(matches, key=lambda r: r.get("updated_at") or "")
+
+
+def is_asset_approved(
+    asset_id: str,
+    reviews: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> bool:
+    """Return True when any variant of `asset_id` is marked `winner` or `approved`."""
+    return asset_approval_status(asset_id, reviews=reviews) is not None
+
+
+def _save_review_unlocked(
+    reviews: Dict[str, Dict[str, Any]],
     asset_id: str,
     variant_id: str,
     status: str,
     note: str = "",
     project: str = "",
 ) -> Dict[str, Any]:
-    if status not in ("pending", "winner", "approved", "revise", "rejected"):
+    if status not in VALID_REVIEW_STATUSES:
         raise ValueError(f"Invalid status: {status}")
-    reviews = load_reviews()
 
     # Enforce at most one canonical winner per Asset ID (demote prior winner -> approved).
     if status == "winner":
@@ -97,12 +203,62 @@ def save_review(
         "updated_at": _now_iso(),
     }
     reviews[variant_id] = entry
-    _atomic_write_json(REVIEWS_PATH, reviews)
-
-    EVENTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(EVENTS_PATH, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry) + "\n")
     return entry
+
+
+def save_review(
+    asset_id: str,
+    variant_id: str,
+    status: str,
+    note: str = "",
+    project: str = "",
+) -> Dict[str, Any]:
+    with _file_lock(_reviews_lock_path(), shared=False):
+        reviews = _load_reviews_unlocked()
+        entry = _save_review_unlocked(reviews, asset_id, variant_id, status, note=note, project=project)
+        _atomic_write_json(REVIEWS_PATH, reviews)
+        EVENTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with open(EVENTS_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+        return entry
+
+
+def bulk_update_reviews(
+    items: Sequence[Dict[str, str]],
+    *,
+    status: str = "approved",
+    note: str = "",
+    only_if_pending: bool = True,
+) -> Dict[str, Any]:
+    """Atomically apply a review status across many `(asset_id, variant_id, project)` items."""
+    if status not in VALID_REVIEW_STATUSES:
+        raise ValueError(f"Invalid status: {status}")
+    updated: List[Dict[str, Any]] = []
+    skipped = 0
+    with _file_lock(_reviews_lock_path(), shared=False):
+        reviews = _load_reviews_unlocked()
+        for item in items:
+            aid = str(item.get("asset_id") or "").strip()
+            vid = str(item.get("variant_id") or "").strip()
+            proj = str(item.get("project") or "").strip()
+            if not aid or not vid:
+                skipped += 1
+                continue
+            cur = reviews.get(vid, {}).get("status", "pending")
+            if only_if_pending and cur != "pending":
+                skipped += 1
+                continue
+            entry_note = item.get("note") if item.get("note") is not None else note
+            if not entry_note and vid in reviews:
+                entry_note = reviews[vid].get("note", "")
+            updated.append(_save_review_unlocked(reviews, aid, vid, status, note=entry_note, project=proj))
+        if updated:
+            _atomic_write_json(REVIEWS_PATH, reviews)
+            EVENTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            with open(EVENTS_PATH, "a", encoding="utf-8") as f:
+                for entry in updated:
+                    f.write(json.dumps(entry) + "\n")
+    return {"updated": len(updated), "skipped": skipped, "entries": updated}
 
 
 def register_variant(
@@ -123,6 +279,7 @@ def register_variant(
     prompt: str = "",
     tags: Optional[List[str]] = None,
     external_url: str = "",
+    playtest_url: str = "",
     svg_path: str = "",
     default_status: Optional[str] = None,
     pixel_art: Optional[bool] = None,
@@ -134,53 +291,6 @@ def register_variant(
     if project not in VALID_PROJECTS:
         raise ValueError(f"project must be one of {VALID_PROJECTS}")
     abs_path = str(Path(path).resolve())
-    data = load_manifest(project)
-    assets: List[Dict[str, Any]] = data.setdefault("assets", [])
-
-    asset = next((a for a in assets if a["id"] == asset_id), None)
-    if asset is None:
-        asset = {
-            "id": asset_id,
-            "project": project,
-            "category": category,
-            "name": name,
-            "series": series,
-            "tags": list(tags or []),
-            "external_url": external_url,
-            "parent_id": parent_id,
-            "slot": slot,
-            "derived_from": derived_from,
-            "variants": [],
-        }
-        assets.append(asset)
-    else:
-        if name:
-            asset["name"] = name
-        if series:
-            asset["series"] = series
-        if external_url:
-            asset["external_url"] = external_url
-        if parent_id:
-            asset["parent_id"] = parent_id
-        if slot:
-            asset["slot"] = slot
-        if derived_from:
-            asset["derived_from"] = derived_from
-        if tags:
-            asset["tags"] = sorted(set(asset.get("tags", [])) | set(tags))
-
-    variants: List[Dict[str, Any]] = asset.setdefault("variants", [])
-    if variant:
-        vid = f"{asset_id}-{variant}" if not variant.startswith(asset_id) else variant
-        existing = next((v for v in variants if v.get("variant_id") == vid), None)
-        if existing is None:
-            existing = next((v for v in variants if v.get("path") == abs_path), None)
-    else:
-        existing = next((v for v in variants if v.get("path") == abs_path), None)
-        if existing is not None:
-            vid = existing["variant_id"]
-        else:
-            vid = f"{asset_id}-v{len(variants) + 1:02d}"
 
     width = height = 0
     if Path(abs_path).exists() and kind in ("image", "spritesheet"):
@@ -191,40 +301,106 @@ def register_variant(
         except Exception:
             pass
 
-    rec = {
-        "variant_id": vid,
-        "label": label or vid.rsplit("-", 1)[-1],
-        "path": abs_path,
-        "svg_path": str(Path(svg_path).resolve()) if svg_path else "",
-        "kind": kind,
-        "frames": int(frames),
-        "fps": int(fps),
-        "width": width,
-        "height": height,
-        "model": model,
-        "cost_usd": round(float(cost_usd), 5),
-        "prompt": prompt,
-        "created_at": existing.get("created_at") if existing else _now_iso(),
-    }
-    if pixel_art is not None:
-        rec["pixel_art"] = bool(pixel_art)
-    if existing is not None:
-        existing.update(rec)
-    else:
-        variants.append(rec)
-
     def _var_sort_key(v: Dict[str, Any]):
         tail = v.get("variant_id", "").rsplit("-", 1)[-1]
         m = re.match(r"^([a-zA-Z]*)(\d+)$", tail)
         return (m.group(1), int(m.group(2)), tail) if m else ("~", 0, tail)
 
-    variants.sort(key=_var_sort_key)
-    save_manifest(project, data)
+    with _file_lock(_manifest_lock_path(project), shared=False):
+        data = _load_manifest_unlocked(project)
+        assets: List[Dict[str, Any]] = data.setdefault("assets", [])
+
+        asset = next((a for a in assets if a["id"] == asset_id), None)
+        if asset is None:
+            asset = {
+                "id": asset_id,
+                "project": project,
+                "category": category,
+                "name": name,
+                "series": series,
+                "tags": list(tags or []),
+                "external_url": external_url,
+                "playtest_url": playtest_url,
+                "parent_id": parent_id,
+                "slot": slot,
+                "derived_from": derived_from,
+                "variants": [],
+            }
+            assets.append(asset)
+        else:
+            if name:
+                asset["name"] = name
+            if series:
+                asset["series"] = series
+            if external_url:
+                asset["external_url"] = external_url
+            if playtest_url:
+                asset["playtest_url"] = playtest_url
+            if parent_id:
+                asset["parent_id"] = parent_id
+            if slot:
+                asset["slot"] = slot
+            if derived_from:
+                asset["derived_from"] = derived_from
+            if tags:
+                asset["tags"] = sorted(set(asset.get("tags", [])) | set(tags))
+
+        variants: List[Dict[str, Any]] = asset.setdefault("variants", [])
+        if variant:
+            vid = f"{asset_id}-{variant}" if not variant.startswith(asset_id) else variant
+            existing = next((v for v in variants if v.get("variant_id") == vid), None)
+            if existing is None:
+                existing = next((v for v in variants if v.get("path") == abs_path), None)
+        else:
+            existing = next((v for v in variants if v.get("path") == abs_path), None)
+            if existing is not None:
+                vid = existing["variant_id"]
+            else:
+                vid = f"{asset_id}-v{len(variants) + 1:02d}"
+
+        rec = {
+            "variant_id": vid,
+            "label": label or vid.rsplit("-", 1)[-1],
+            "path": abs_path,
+            "svg_path": str(Path(svg_path).resolve()) if svg_path else "",
+            "kind": kind,
+            "frames": int(frames),
+            "fps": int(fps),
+            "width": width,
+            "height": height,
+            "model": model,
+            "cost_usd": round(float(cost_usd), 5),
+            "prompt": prompt,
+            "created_at": existing.get("created_at") if existing else _now_iso(),
+        }
+        if playtest_url:
+            rec["playtest_url"] = playtest_url
+        if pixel_art is not None:
+            rec["pixel_art"] = bool(pixel_art)
+        if existing is not None:
+            existing.update(rec)
+        else:
+            variants.append(rec)
+
+        variants.sort(key=_var_sort_key)
+        _save_manifest_unlocked(project, data)
 
     if default_status:
-        reviews = load_reviews()
-        if vid not in reviews:
-            save_review(asset_id, vid, default_status, note="Seeded from existing approval", project=project)
+        with _file_lock(_reviews_lock_path(), shared=False):
+            reviews = _load_reviews_unlocked()
+            if vid not in reviews:
+                entry = _save_review_unlocked(
+                    reviews,
+                    asset_id,
+                    vid,
+                    default_status,
+                    note="Seeded from existing approval",
+                    project=project,
+                )
+                _atomic_write_json(REVIEWS_PATH, reviews)
+                EVENTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+                with open(EVENTS_PATH, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(entry) + "\n")
 
     return rec
 
@@ -904,17 +1080,139 @@ def bootstrap_existing_assets() -> Dict[str, int]:
     return counts
 
 
-def main() -> None:
+def _infer_project_from_id(asset_id: str) -> Optional[str]:
+    upper = (asset_id or "").upper()
+    for proj, pref in PROJECT_PREFIX.items():
+        if upper.startswith(f"{pref}-"):
+            return proj
+    return None
+
+
+def _infer_category_from_id(asset_id: str) -> str:
+    parts = (asset_id or "").upper().split("-")
+    if len(parts) >= 2:
+        tok = parts[1].lower()
+        mapping = {
+            "char": "character",
+            "anim": "spritesheet",
+            "bg": "background",
+            "var": "character",
+            "set": "set",
+            "cast": "cast",
+            "prop": "prop",
+            "concept": "concept",
+            "style": "style",
+            "logan": "video",
+            "photo": "photo",
+            "lore": "lore",
+            "brand": "brand",
+        }
+        return mapping.get(tok, tok)
+    return "image"
+
+
+def query_assets(
+    *,
+    project: Optional[str] = None,
+    asset_id: Optional[str] = None,
+    category: Optional[str] = None,
+    status: Optional[str] = None,
+    tag: Optional[str] = None,
+    wave: Optional[str] = None,
+    search: Optional[str] = None,
+    reviewed: Optional[bool] = None,
+) -> List[Dict[str, Any]]:
+    """Return normalized, filterable Asset Foundry records with any-variant approval state."""
+    reviews = load_reviews()
+    assets = load_all_enriched(project)
+    needle = (search or "").strip().lower()
+    tag_l = (tag or "").strip().lower()
+    wave_l = (wave or "").strip().lower()
+    cat_l = (category or "").strip().lower()
+    st_l = (status or "").strip().lower()
+
+    results: List[Dict[str, Any]] = []
+    for a in assets:
+        if asset_id and a["id"] != asset_id:
+            continue
+        if cat_l and (a.get("category") or "").lower() != cat_l:
+            continue
+        tags_lower = [str(t).lower() for t in (a.get("tags") or [])]
+        if tag_l and tag_l not in tags_lower:
+            continue
+        if wave_l and wave_l not in tags_lower:
+            continue
+
+        matched_vars: List[Dict[str, Any]] = []
+        for v in a.get("variants", []):
+            vst = (v.get("review") or {}).get("status", "pending")
+            if st_l:
+                if st_l == "reviewed" and vst == "pending":
+                    continue
+                if st_l == "unreviewed" and vst != "pending":
+                    continue
+                if st_l not in ("reviewed", "unreviewed", "all") and vst != st_l:
+                    continue
+            if reviewed is True and vst == "pending":
+                continue
+            if reviewed is False and vst != "pending":
+                continue
+            if needle:
+                hay = " ".join(
+                    str(x or "")
+                    for x in (
+                        a.get("id"), a.get("name"), a.get("series"), a.get("category"),
+                        " ".join(a.get("tags") or []), v.get("variant_id"), v.get("label"),
+                        v.get("prompt"), (v.get("review") or {}).get("note"),
+                    )
+                ).lower()
+                if needle not in hay:
+                    continue
+            matched_vars.append(v)
+
+        if not matched_vars:
+            continue
+
+        approval = asset_approval_status(a["id"], reviews=reviews)
+        results.append({
+            "asset_id": a["id"],
+            "id": a["id"],
+            "project": a["project"],
+            "category": a.get("category", ""),
+            "name": a.get("name", ""),
+            "series": a.get("series", ""),
+            "tags": a.get("tags", []),
+            "parent_id": a.get("parent_id", ""),
+            "slot": a.get("slot", ""),
+            "derived_from": a.get("derived_from", ""),
+            "external_url": a.get("external_url", ""),
+            "playtest_url": a.get("playtest_url", ""),
+            "approved_any_variant": approval is not None,
+            "asset_status": approval["status"] if approval else (
+                "revise" if any((v.get("review") or {}).get("status") == "revise" for v in a.get("variants", []))
+                else "pending"
+            ),
+            "winner_variant_id": next(
+                (v["variant_id"] for v in a.get("variants", []) if (v.get("review") or {}).get("status") == "winner"),
+                None,
+            ),
+            "approved_variant_id": approval["variant_id"] if approval else None,
+            "variants": matched_vars,
+        })
+    return results
+
+
+def main(argv: Optional[Sequence[str]] = None) -> None:
     ap = argparse.ArgumentParser(description="Asset Foundry CLI for Vertex AI sprint manifests.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("bootstrap", help="Scan and register existing assets across 18-dawns, k-squared, and overripe.")
 
     p_reg = sub.add_parser("register", help="Register a generated asset variant.")
-    p_reg.add_argument("--project", required=True, choices=VALID_PROJECTS)
-    p_reg.add_argument("--id", dest="asset_id", required=True)
-    p_reg.add_argument("--category", required=True)
-    p_reg.add_argument("--name", required=True)
-    p_reg.add_argument("--path", required=True)
+    p_reg.add_argument("--project", default=None, choices=VALID_PROJECTS, help="Project (inferred from ID prefix if omitted).")
+    p_reg.add_argument("--id", "--asset-id", dest="asset_id", required=True)
+    p_reg.add_argument("--category", default=None, help="Category (inferred from ID token if omitted).")
+    p_reg.add_argument("--name", default=None, help="Human title (defaults to asset ID if omitted).")
+    p_reg.add_argument("--path", "--file", "--image", dest="path", required=True)
     p_reg.add_argument("--series", default="")
     p_reg.add_argument("--variant", default=None)
     p_reg.add_argument("--label", default="")
@@ -922,33 +1220,67 @@ def main() -> None:
     p_reg.add_argument("--frames", type=int, default=1)
     p_reg.add_argument("--fps", type=int, default=8)
     p_reg.add_argument("--model", default="gemini-nano-banana-3-2k")
-    p_reg.add_argument("--cost-usd", type=float, default=0.0504)
+    p_reg.add_argument("--cost-usd", "--cost", dest="cost_usd", type=float, default=0.0504)
     p_reg.add_argument("--prompt", default="")
-    p_reg.add_argument("--tags", default="")
+    p_reg.add_argument("--prompt-file", default=None)
+    p_reg.add_argument("--tags", action="append", default=[], help="Comma-separated or repeatable tags.")
     p_reg.add_argument("--external-url", default="")
+    p_reg.add_argument("--playtest-url", default="")
     p_reg.add_argument("--svg-path", default="")
     p_reg.add_argument("--parent-id", default="")
     p_reg.add_argument("--slot", default="")
     p_reg.add_argument("--derived-from", default="")
+    p_reg.add_argument("--status", default=None, choices=VALID_REVIEW_STATUSES, help="Optional initial review status.")
+    p_reg.add_argument("--note", default="", help="Optional review note (when --status is set).")
 
     p_q = sub.add_parser("queue", help="Print review summary (winners, revisions, pending).")
     p_q.add_argument("--project", default=None, choices=VALID_PROJECTS)
+
+    p_qry = sub.add_parser("query", help="Query manifests and review states with normalized JSON output.")
+    p_qry.add_argument("--project", default=None, choices=VALID_PROJECTS)
+    p_qry.add_argument("--asset-id", "--id", dest="asset_id", default=None)
+    p_qry.add_argument("--category", default=None)
+    p_qry.add_argument("--status", default=None, choices=(*VALID_REVIEW_STATUSES, "reviewed", "unreviewed", "all"))
+    p_qry.add_argument("--tag", default=None)
+    p_qry.add_argument("--wave", default=None)
+    p_qry.add_argument("--search", "-q", default=None)
+    rev_grp = p_qry.add_mutually_exclusive_group()
+    rev_grp.add_argument("--reviewed", action="store_true", help="Only reviewed variants (non-pending).")
+    rev_grp.add_argument("--unreviewed", action="store_true", help="Only unreviewed/pending variants.")
+    p_qry.add_argument("--json", dest="as_json", action="store_true", default=True, help="Output JSON (default).")
+
+    p_mr = sub.add_parser("mark-reviewed", help="Bulk mark matching pending variants as reviewed/approved.")
+    p_mr.add_argument("--project", default=None, choices=VALID_PROJECTS)
+    p_mr.add_argument("--wave", default=None, help="Tag/wave name to mark reviewed.")
+    p_mr.add_argument("--status", default="approved", choices=VALID_REVIEW_STATUSES)
+    p_mr.add_argument("--note", default="")
+    p_mr.add_argument("--include-reviewed", action="store_true", help="Overwrite non-pending variants too.")
 
     p_t = sub.add_parser("tree", help="Print hierarchical entity -> variations -> animations tree.")
     p_t.add_argument("--project", default=None, choices=VALID_PROJECTS)
     p_t.add_argument("--json", dest="as_json", action="store_true")
 
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     if args.cmd == "bootstrap":
         res = bootstrap_existing_assets()
         print(json.dumps(res, indent=2))
     elif args.cmd == "register":
-        tags = [t.strip() for t in args.tags.split(",") if t.strip()]
+        project = args.project or _infer_project_from_id(args.asset_id)
+        if not project:
+            ap.error(f"Could not infer --project from asset ID {args.asset_id!r}; pass --project explicitly.")
+        category = args.category or _infer_category_from_id(args.asset_id)
+        name = args.name or args.asset_id
+        prompt_text = args.prompt
+        if args.prompt_file and not prompt_text:
+            prompt_text = Path(args.prompt_file).read_text(encoding="utf-8").strip()
+        tags = []
+        for raw in args.tags:
+            tags.extend(t.strip() for t in raw.split(",") if t.strip())
         res = register_variant(
-            project=args.project,
+            project=project,
             asset_id=args.asset_id,
-            category=args.category,
-            name=args.name,
+            category=category,
+            name=name,
             path=args.path,
             series=args.series,
             variant=args.variant,
@@ -958,19 +1290,31 @@ def main() -> None:
             fps=args.fps,
             model=args.model,
             cost_usd=args.cost_usd,
-            prompt=args.prompt,
+            prompt=prompt_text,
             tags=tags,
             external_url=args.external_url,
+            playtest_url=args.playtest_url,
             svg_path=args.svg_path,
             parent_id=args.parent_id,
             slot=args.slot,
             derived_from=args.derived_from,
         )
+        if args.status:
+            save_review(args.asset_id, res["variant_id"], args.status, note=args.note, project=project)
         print(json.dumps(res, indent=2))
     elif args.cmd == "queue":
         assets = load_all_enriched(args.project)
-        summary = {"winners": [], "revisions": [], "approved": [], "pending_count": 0}
+        reviews = load_reviews()
+        summary = {
+            "winners": [],
+            "revisions": [],
+            "approved": [],
+            "approved_assets": [],
+            "pending_count": 0,
+        }
         for a in assets:
+            if is_asset_approved(a["id"], reviews=reviews):
+                summary["approved_assets"].append(a["id"])
             for v in a["variants"]:
                 st = v["review"]["status"]
                 if st == "winner":
@@ -985,6 +1329,36 @@ def main() -> None:
                 elif st == "pending":
                     summary["pending_count"] += 1
         print(json.dumps(summary, indent=2))
+    elif args.cmd == "query":
+        rev_filter: Optional[bool] = True if args.reviewed else (False if args.unreviewed else None)
+        rows = query_assets(
+            project=args.project,
+            asset_id=args.asset_id,
+            category=args.category,
+            status=args.status,
+            tag=args.tag,
+            wave=args.wave,
+            search=args.search,
+            reviewed=rev_filter,
+        )
+        print(json.dumps(rows, indent=2))
+    elif args.cmd == "mark-reviewed":
+        rows = query_assets(project=args.project, wave=args.wave)
+        items = []
+        for a in rows:
+            for v in a["variants"]:
+                items.append({
+                    "asset_id": a["asset_id"],
+                    "variant_id": v["variant_id"],
+                    "project": a["project"],
+                })
+        res = bulk_update_reviews(
+            items,
+            status=args.status,
+            note=args.note,
+            only_if_pending=not args.include_reviewed,
+        )
+        print(json.dumps({"updated": res["updated"], "skipped": res["skipped"]}, indent=2))
     elif args.cmd == "tree":
         if args.as_json:
             print(json.dumps(build_tree(args.project), indent=2))

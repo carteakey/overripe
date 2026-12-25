@@ -22,6 +22,13 @@ from overripe.core.catalog import (
 )
 from overripe.core.client import client_for_model, get_genai_client, is_vertex_client
 from overripe.core import styles
+from overripe.core.vertex_guard import (
+    atomic_write_bytes,
+    check_disk_space,
+    nb3_sync_slot,
+    save_image_bytes,
+    validate_nb3_params,
+)
 
 try:
     from pillow_heif import register_heif_opener
@@ -134,6 +141,9 @@ def process_single_frame(client: genai.Client, frame_info: FrameInfo, output_dir
     context_prefix = f"The scene contains: {scene_description}. " if scene_description else ""
     full_prompt = f"{context_prefix}{style_prompt}"
 
+    api_model, image_size = api_model_and_image_size(model_id)
+    check_disk_space(output_dir)
+
     for attempt in range(max_retries):
         try:
             if input_path.lower().endswith((".heic", ".heif")) and register_heif_opener is None:
@@ -161,14 +171,23 @@ def process_single_frame(client: genai.Client, frame_info: FrameInfo, output_dir
                 config_kwargs["temperature"] = temperature
                 config_kwargs["top_p"] = top_p
                 config_kwargs["top_k"] = top_k
+            validate_nb3_params(model_id, config_kwargs)
             if image_size:
                 config_kwargs["image_config"] = types.ImageConfig(image_size=image_size)
             with Image.open(input_path) as image:
-                response = req_client.models.generate_content(
-                    model=api_model,
-                    contents=[full_prompt, image],
-                    config=types.GenerateContentConfig(**config_kwargs),
-                )
+                if is_vertex_client(req_client) and api_model == "gemini-nano-banana-3":
+                    with nb3_sync_slot():
+                        response = req_client.models.generate_content(
+                            model=api_model,
+                            contents=[full_prompt, image],
+                            config=types.GenerateContentConfig(**config_kwargs),
+                        )
+                else:
+                    response = req_client.models.generate_content(
+                        model=api_model,
+                        contents=[full_prompt, image],
+                        config=types.GenerateContentConfig(**config_kwargs),
+                    )
             if metrics:
                 metrics.add_usage(response, model_id)
             
@@ -176,12 +195,27 @@ def process_single_frame(client: genai.Client, frame_info: FrameInfo, output_dir
                 if getattr(part, 'thought', False):
                     continue
                 if part.inline_data is not None:
-                    out_img = part.as_image()
-                    out_img.save(out_path)
-                    # Save to cache for future runs
-                    if not os.path.exists(cache_dir):
-                        os.makedirs(cache_dir)
-                    out_img.save(cache_path)
+                    raw_data = getattr(part.inline_data, "data", None)
+                    if isinstance(raw_data, (bytes, bytearray)) and len(raw_data) >= 8:
+                        save_image_bytes(out_path, bytes(raw_data))
+                        save_image_bytes(cache_path, bytes(raw_data))
+                    else:
+                        out_img = part.as_image()
+                        raw_img_bytes = getattr(out_img, "image_bytes", None)
+                        if isinstance(out_img, Image.Image):
+                            buf = io.BytesIO()
+                            out_img.save(buf, format="PNG")
+                            png_bytes = buf.getvalue()
+                            atomic_write_bytes(out_path, png_bytes)
+                            atomic_write_bytes(cache_path, png_bytes)
+                        elif isinstance(raw_img_bytes, (bytes, bytearray)):
+                            save_image_bytes(out_path, bytes(raw_img_bytes))
+                            save_image_bytes(cache_path, bytes(raw_img_bytes))
+                        else:
+                            if not os.path.exists(cache_dir):
+                                os.makedirs(cache_dir)
+                            out_img.save(out_path)
+                            out_img.save(cache_path)
                     if metrics:
                         metrics.add_image(model_id)
                     

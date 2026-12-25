@@ -22,6 +22,18 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from overripe.core.client import get_genai_client
+from overripe.core.vertex_guard import (
+    ClientRefresher,
+    OAUTH_REFRESH_INTERVAL_SEC,
+    atomic_write_bytes,
+    check_disk_space,
+    detect_image_mime,
+    ext_for_mime,
+    is_auth_error,
+    save_image_bytes,
+    validate_batch_jsonl_row_sizes,
+    validate_nb3_params,
+)
 from overripe.foundry import registry as foundry
 
 PROJECT = "project-80e709f1-3a60-41c3-966"
@@ -109,6 +121,7 @@ def run_wave(spec_path: Path, poll_interval: int = 30, resume: bool = False) -> 
     with open(jsonl_path, "w", encoding="utf-8") as f:
         for it in items:
             gen_cfg: Dict[str, Any] = {"responseModalities": ["TEXT", "IMAGE"]}
+            validate_nb3_params("gemini-nano-banana-3", gen_cfg)
             if it["aspect"] and it["aspect"] != "1:1":
                 gen_cfg["imageConfig"] = {"aspectRatio": it["aspect"]}
             line = {
@@ -119,8 +132,21 @@ def run_wave(spec_path: Path, poll_interval: int = 30, resume: bool = False) -> 
             }
             f.write(json.dumps(line) + "\n")
 
+    max_row = validate_batch_jsonl_row_sizes(jsonl_path)
+    print(f"[{wave_name}] Pre-flight JSONL OK: {len(items)} rows, max row {max_row / 1024:.1f} KB", flush=True)
+
+    check_disk_space(OUT_ROOT)
+
     meta_path = work_dir / "job.json"
-    client = get_genai_client(use_vertexai=True, project=PROJECT, location="global")
+    def _new_client():
+        return get_genai_client(use_vertexai=True, project=PROJECT, location="global")
+
+    refresher = ClientRefresher(
+        _new_client(),
+        client_factory=_new_client,
+        refresh_interval_sec=OAUTH_REFRESH_INTERVAL_SEC,
+    )
+    client = refresher.client
     if resume and meta_path.exists():
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         job_name = meta["job_name"]
@@ -138,17 +164,22 @@ def run_wave(spec_path: Path, poll_interval: int = 30, resume: bool = False) -> 
             config={"dest": out_uri, "display_name": f"foundry-{tag[:48]}"},
         )
         job_name = job.name
-        meta_path.write_text(json.dumps({"job_name": job_name, "in_uri": in_uri, "out_uri": out_uri, "count": len(items)}, indent=2))
+        atomic_write_bytes(
+            meta_path,
+            (json.dumps({"job_name": job_name, "in_uri": in_uri, "out_uri": out_uri, "count": len(items)}, indent=2) + "\n").encode("utf-8"),
+        )
         print(f"[{wave_name}] Submitted {len(items)} variants -> {job_name}", flush=True)
 
     while True:
         time.sleep(poll_interval)
+        client = refresher.maybe_refresh()
         try:
             j = client.batches.get(name=job_name)
         except Exception as exc:
-            print(f"[{wave_name} {time.strftime('%H:%M:%S')}] poll error (refreshing client): {str(exc)[:180]}", flush=True)
+            kind = "auth" if is_auth_error(exc) else "poll"
+            print(f"[{wave_name} {time.strftime('%H:%M:%S')}] {kind} error (refreshing client): {str(exc)[:180]}", flush=True)
             time.sleep(5)
-            client = get_genai_client(use_vertexai=True, project=PROJECT, location="global")
+            client = refresher.force_refresh()
             continue
         st = j.state.name if hasattr(j.state, "name") else str(j.state)
         print(f"[{wave_name} {time.strftime('%H:%M:%S')}] state={st}", flush=True)
@@ -207,8 +238,10 @@ def run_wave(spec_path: Path, poll_interval: int = 30, resume: bool = False) -> 
                 continue
             out_dir = OUT_ROOT / project / item["asset_id"]
             out_dir.mkdir(parents=True, exist_ok=True)
-            out_file = out_dir / f"{item['variant_id']}{ext}"
-            out_file.write_bytes(img_bytes)
+            real_mime = detect_image_mime(img_bytes, default="image/jpeg" if ext == ".jpg" else "image/png")
+            real_ext = ext_for_mime(real_mime, default=ext)
+            out_file = out_dir / f"{item['variant_id']}{real_ext}"
+            out_file = save_image_bytes(out_file, img_bytes, match_ext=True)
 
             row_usd = (
                 (int(usage.get("promptTokenCount") or 0) / 1e6) * 0.75
@@ -247,12 +280,16 @@ def run_wave(spec_path: Path, poll_interval: int = 30, resume: bool = False) -> 
 
 
 def main(argv=None) -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("spec", help="Path to wave JSON spec.")
+    ap = argparse.ArgumentParser(description="Vertex AI GCS Batch 1K Multi-Variant Foundry Runner.")
+    ap.add_argument("spec", nargs="?", help="Path to wave JSON spec.")
+    ap.add_argument("--spec", dest="spec_flag", default=None, help="Path to wave JSON spec (flag alias).")
     ap.add_argument("--poll-interval", type=int, default=30)
     ap.add_argument("--resume", action="store_true", help="Resume polling & harvesting an existing job.json instead of resubmitting.")
     args = ap.parse_args(argv)
-    run_wave(Path(args.spec), poll_interval=args.poll_interval, resume=args.resume)
+    spec_path = args.spec_flag or args.spec
+    if not spec_path:
+        ap.error("A wave JSON spec path is required (positional or --spec).")
+    run_wave(Path(spec_path), poll_interval=args.poll_interval, resume=args.resume)
 
 
 if __name__ == "__main__":

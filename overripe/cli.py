@@ -27,6 +27,11 @@ WORKFLOWS = {
     "audit": "overripe.workflows.audit",
 }
 
+# Top-level modules provided by the optional ``[video]`` extra. Only these
+# missing imports should be blamed on the extra; anything else is a real bug
+# in the workflow being imported and must surface unchanged.
+VIDEO_DEPENDENCY_IMPORTS = {"cv2", "scenedetect"}
+
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -51,7 +56,12 @@ def main(argv=None):
         sys.exit(f"unknown workflow {name!r}\n\n{__doc__.strip()}")
     try:
         module = importlib.import_module(WORKFLOWS[name])
-    except ImportError as e:  # e.g. the video workflows without OpenCV
+    except ImportError as e:
+        missing = (e.name or "").split(".", 1)[0]
+        if not missing:
+            missing = next((dep for dep in VIDEO_DEPENDENCY_IMPORTS if dep in str(e)), "")
+        if missing not in VIDEO_DEPENDENCY_IMPORTS:
+            raise
         sys.exit(f"{name} needs a package that is not installed ({e.name}): pip install 'overripe[video]'")
     result = module.main(rest)
     return result if isinstance(result, int) else 0

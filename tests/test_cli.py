@@ -112,6 +112,27 @@ class TestCli(unittest.TestCase):
             self.assertIn("stylized_frames/stylized_000000.png", body)
             self.assertIn("A sunny family portrait", body)
 
+    def test_missing_video_dependency_blames_video_extra(self):
+        err = ImportError("No module named 'cv2'", name="cv2")
+        with patch("overripe.cli.importlib.import_module", side_effect=err):
+            with self.assertRaises(SystemExit) as e:
+                cli.main(["trailer"])
+        self.assertIn("overripe[video]", str(e.exception.code))
+
+    def test_nested_video_dependency_blames_video_extra(self):
+        err = ImportError("No module named 'scenedetect'", name="scenedetect.detector")
+        with patch("overripe.cli.importlib.import_module", side_effect=err):
+            with self.assertRaises(SystemExit) as e:
+                cli.main(["trailer"])
+        self.assertIn("overripe[video]", str(e.exception.code))
+
+    def test_unrelated_import_error_is_not_masked_by_video_hint(self):
+        err = ImportError("No module named 'requests'", name="requests")
+        with patch("overripe.cli.importlib.import_module", side_effect=err):
+            with self.assertRaises(ImportError) as e:
+                cli.main(["images"])
+        self.assertIs(e.exception, err)
+
     def test_images_workflow_does_not_need_opencv(self):
         import subprocess, sys
         code = ("import sys; sys.modules['cv2'] = None; sys.modules['scenedetect'] = None; "

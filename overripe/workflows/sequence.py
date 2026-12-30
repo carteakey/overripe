@@ -11,37 +11,13 @@ from typing import Dict, List, Optional, Set, Tuple
 from PIL import Image
 from PIL import ImageStat
 
+from overripe.core.inputs import collect_indexed_images, parse_range_indices
+from overripe.video.ffmpeg import _run_json, media_duration  # noqa: F401  (re-exported)
+
 FIT_MODES = ("contain", "cover", "active_aspect")
 PRESETS = ("manual", "clean_still_trailer")
 
-
-def _run_json(cmd: List[str]) -> dict:
-    result = subprocess.run(cmd, check=True, capture_output=True, text=True)
-    return json.loads(result.stdout)
-
-
-def media_duration(path: str) -> float:
-    data = _run_json([
-        "ffprobe", "-v", "error",
-        "-show_entries", "format=duration",
-        "-of", "json",
-        path,
-    ])
-    return float(data["format"]["duration"])
-
-
-def _collect_indexed_images(image_dir: str) -> Dict[int, Path]:
-    images: Dict[int, Path] = {}
-    for path in Path(image_dir).iterdir():
-        if path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
-            continue
-        stem = path.stem
-        try:
-            idx = int(stem.rsplit("_", 1)[1])
-        except (IndexError, ValueError):
-            continue
-        images[idx] = path
-    return images
+_collect_indexed_images = collect_indexed_images
 
 
 def _nearest_index(target: int, available: List[int]) -> Optional[int]:
@@ -50,24 +26,7 @@ def _nearest_index(target: int, available: List[int]) -> Optional[int]:
     return min(available, key=lambda idx: (abs(idx - target), idx))
 
 
-def _parse_ranges(value: str) -> Set[int]:
-    indices: Set[int] = set()
-    if not value:
-        return indices
-    for raw_part in value.split(","):
-        part = raw_part.strip()
-        if not part:
-            continue
-        if "-" in part:
-            start_s, end_s = part.split("-", 1)
-            start = int(start_s)
-            end = int(end_s)
-            if end < start:
-                raise ValueError(f"Invalid descending range: {part}")
-            indices.update(range(start, end + 1))
-        else:
-            indices.add(int(part))
-    return indices
+_parse_ranges = parse_range_indices
 
 
 def _merge_ranges(*values: str) -> str:
@@ -124,17 +83,6 @@ def _apply_fixed_letterbox_matte(canvas: Image.Image, pixels: Optional[int]) -> 
     canvas.paste("black", (0, height - bar, width, height))
 
 
-def _is_dark_strip(img: Image.Image, box: Tuple[int, int, int, int], mean_threshold: float, max_threshold: int) -> bool:
-    strip = img.crop(box).convert("L")
-    if strip.width <= 0 or strip.height <= 0:
-        return False
-    stat = ImageStat.Stat(strip)
-    extrema = strip.getextrema()
-    if extrema is None:
-        return False
-    return stat.mean[0] <= mean_threshold and extrema[1] <= max_threshold
-
-
 def _crop_black_borders(
     img: Image.Image,
     mean_threshold: float = 6.0,
@@ -142,20 +90,15 @@ def _crop_black_borders(
     min_crop_px: int = 8,
 ) -> Image.Image:
     width, height = img.size
-    top = 0
-    bottom = height
-    left = 0
-    right = width
-
-    while top < bottom and _is_dark_strip(img, (0, top, width, top + 1), mean_threshold, max_threshold):
-        top += 1
-    while bottom > top and _is_dark_strip(img, (0, bottom - 1, width, bottom), mean_threshold, max_threshold):
-        bottom -= 1
-    while left < right and _is_dark_strip(img, (left, top, left + 1, bottom), mean_threshold, max_threshold):
-        left += 1
-    while right > left and _is_dark_strip(img, (right - 1, top, right, bottom), mean_threshold, max_threshold):
-        right -= 1
-
+    if width <= 0 or height <= 0:
+        return img
+    # Border detection is the per-pixel max test below, applied in one pass.
+    gray = img.convert("L")
+    mask = gray.point(lambda pixel: 255 if pixel > max_threshold else 0)
+    bbox = mask.getbbox()
+    if bbox is None:
+        return img
+    left, top, right, bottom = bbox
     crop_w = right - left
     crop_h = bottom - top
     cropped_any = (
@@ -247,8 +190,8 @@ def _apply_sequence_preset(
     source_black_mean_threshold: Optional[float],
     source_black_max_threshold: int,
     crop_source_bars: bool,
-    source_fit_mode: str,
-    generated_fit_mode: str,
+    source_fit_mode: Optional[str],
+    generated_fit_mode: Optional[str],
     overlay_letterbox_pixels: Optional[int],
 ) -> dict:
     if preset not in PRESETS:
@@ -259,8 +202,8 @@ def _apply_sequence_preset(
             "source_black_mean_threshold": source_black_mean_threshold,
             "source_black_max_threshold": source_black_max_threshold,
             "crop_source_bars": crop_source_bars,
-            "source_fit_mode": source_fit_mode,
-            "generated_fit_mode": generated_fit_mode,
+            "source_fit_mode": source_fit_mode or "contain",
+            "generated_fit_mode": generated_fit_mode or "contain",
             "overlay_letterbox_pixels": overlay_letterbox_pixels,
         }
 
@@ -270,11 +213,38 @@ def _apply_sequence_preset(
             5.0 if source_black_mean_threshold is None else source_black_mean_threshold
         ),
         "source_black_max_threshold": source_black_max_threshold,
-        "crop_source_bars": True if not crop_source_bars else crop_source_bars,
-        "source_fit_mode": "cover" if source_fit_mode == "contain" else source_fit_mode,
-        "generated_fit_mode": "cover" if generated_fit_mode == "contain" else generated_fit_mode,
+        "crop_source_bars": True,
+        "source_fit_mode": "cover" if source_fit_mode is None else source_fit_mode,
+        "generated_fit_mode": "cover" if generated_fit_mode is None else generated_fit_mode,
         "overlay_letterbox_pixels": overlay_letterbox_pixels,
     }
+
+
+def _build_mux_command(
+    video_only,
+    audio_source,
+    output,
+    *,
+    audio_start: float,
+    total_duration: float,
+    video_duration: float,
+) -> List[str]:
+    looping = total_duration > video_duration
+    cmd = ["ffmpeg", "-y"]
+    if looping:
+        cmd.extend(["-stream_loop", "-1"])
+    cmd.extend([
+        "-i", str(video_only),
+        "-ss", f"{audio_start:.6f}", "-t", f"{total_duration:.6f}", "-i", str(audio_source),
+        "-map", "0:v:0", "-map", "1:a:0?",
+        "-t", f"{total_duration:.6f}",
+    ])
+    if looping:
+        cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"])
+    else:
+        cmd.extend(["-c:v", "copy"])
+    cmd.extend(["-c:a", "aac", "-shortest", str(output)])
+    return cmd
 
 
 def build_sequence_trailer(
@@ -290,7 +260,7 @@ def build_sequence_trailer(
     audio_start: float = 0.0,
     duration: Optional[float] = None,
     source_image_dir: Optional[str] = None,
-    source_index_offset: int = 1,
+    source_index_offset: int = 0,
     source_for_missing: bool = False,
     source_flash_for_missing: bool = False,
     source_ranges: str = "",
@@ -411,21 +381,14 @@ def build_sequence_trailer(
     if total_duration <= 0:
         raise ValueError("Output duration must be positive")
     output.parent.mkdir(parents=True, exist_ok=True)
-    mux_cmd = [
-        "ffmpeg", "-y",
-    ]
-    if total_duration > video_duration:
-        mux_cmd.extend(["-stream_loop", "-1"])
-    mux_cmd.extend([
-        "-i", str(video_only),
-        "-ss", f"{audio_start:.6f}", "-t", f"{total_duration:.6f}", "-i", audio_source,
-        "-map", "0:v:0", "-map", "1:a:0?",
-        "-t", f"{total_duration:.6f}",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-        "-c:a", "aac",
-        "-shortest",
-        str(output),
-    ])
+    mux_cmd = _build_mux_command(
+        video_only,
+        audio_source,
+        output,
+        audio_start=audio_start,
+        total_duration=total_duration,
+        video_duration=video_duration,
+    )
     subprocess.run(mux_cmd, check=True)
 
     manifest = {
@@ -461,7 +424,7 @@ def build_sequence_trailer(
     return manifest
 
 
-def main(argv=None) -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="overripe sequence", description="Build a trailer from a numbered stylized frame sequence.")
     parser.add_argument("--preset", choices=PRESETS, default="manual", help="Reusable assembly defaults. clean_still_trailer preserves black source frames, crops/fits source fallbacks, and uses cover fit.")
     parser.add_argument("--image_dir", required=True)
@@ -476,7 +439,7 @@ def main(argv=None) -> None:
     parser.add_argument("--audio_start", type=float, default=0.0)
     parser.add_argument("--duration", type=float, default=None)
     parser.add_argument("--source_image_dir", default=None)
-    parser.add_argument("--source_index_offset", type=int, default=1)
+    parser.add_argument("--source_index_offset", type=int, default=0, help="Added to a generated index to find its source frame. Same default (0) as the audit workflow.")
     parser.add_argument("--source_for_missing", action="store_true")
     parser.add_argument("--source_flash_for_missing", action="store_true", help="Intentional hybrid mode: fill missing stylized frames with source frames, creating real-image flashes.")
     parser.add_argument("--source_ranges", default="", help="Comma-separated 0-based frame indices/ranges to take from source, e.g. 0-69,1207-1289.")
@@ -486,12 +449,16 @@ def main(argv=None) -> None:
     parser.add_argument("--source_black_max_threshold", type=int, default=45)
     parser.add_argument("--letterbox_aspect", type=float, default=None, help="Burn stable black bars for this active aspect ratio, e.g. 2.39 for scope.")
     parser.add_argument("--crop_generated_bars", action="store_true", help="Crop black bars returned by the image model before fitting generated frames.")
-    parser.add_argument("--generated_fit_mode", choices=["contain", "cover", "active_aspect"], default="contain", help="How generated frames are fit after optional bar cropping.")
+    parser.add_argument("--generated_fit_mode", choices=["contain", "cover", "active_aspect"], default=None, help="How generated frames are fit after optional bar cropping. Defaults to contain, or cover under the clean_still_trailer preset.")
     parser.add_argument("--generated_crop_aspect", type=float, default=None, help="Center-crop generated frames to this aspect ratio before fitting, e.g. 2.39.")
     parser.add_argument("--crop_source_bars", action="store_true", help="Crop embedded black bars from source fallback frames before fitting.")
-    parser.add_argument("--source_fit_mode", choices=FIT_MODES, default="contain", help="How source fallback frames are fit.")
+    parser.add_argument("--source_fit_mode", choices=FIT_MODES, default=None, help="How source fallback frames are fit. Defaults to contain, or cover under the clean_still_trailer preset.")
     parser.add_argument("--overlay_letterbox_pixels", type=int, default=None, help="Overlay fixed black bars in pixels after fitting every frame, e.g. 129.")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv=None) -> None:
+    args = build_parser().parse_args(argv)
     preset_values = _apply_sequence_preset(
         args.preset,
         source_ranges=args.source_ranges,

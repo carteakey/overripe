@@ -8,41 +8,10 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw, ImageStat
 
+from overripe.core.inputs import INDEXED_IMAGE_SUFFIXES
+from overripe.core.inputs import collect_indexed_images, parse_ranges  # noqa: F401  (re-exported)
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
-
-
-def collect_indexed_images(image_dir: str) -> Dict[int, Path]:
-    images: Dict[int, Path] = {}
-    for path in Path(image_dir).iterdir():
-        if path.suffix.lower() not in IMAGE_EXTS:
-            continue
-        try:
-            idx = int(path.stem.rsplit("_", 1)[1])
-        except (IndexError, ValueError):
-            continue
-        images[idx] = path
-    return images
-
-
-def parse_ranges(value: str) -> List[Tuple[int, int]]:
-    ranges: List[Tuple[int, int]] = []
-    if not value:
-        return ranges
-    for raw_part in value.split(","):
-        part = raw_part.strip()
-        if not part:
-            continue
-        if "-" in part:
-            start_s, end_s = part.split("-", 1)
-            start = int(start_s)
-            end = int(end_s)
-            if end < start:
-                raise ValueError(f"Invalid descending range: {part}")
-        else:
-            start = end = int(part)
-        ranges.append((start, end))
-    return ranges
+IMAGE_EXTS = INDEXED_IMAGE_SUFFIXES
 
 
 def contiguous_ranges(indices: Iterable[int]) -> List[Tuple[int, int]]:
@@ -146,7 +115,7 @@ def main(argv=None) -> int:
     parser.add_argument("--stylized_dir", required=True)
     parser.add_argument("--output_dir", required=True)
     parser.add_argument("--expected_frames", type=int, default=None)
-    parser.add_argument("--source_index_offset", type=int, default=0)
+    parser.add_argument("--source_index_offset", type=int, default=0, help="Added to a stylized index to find its source frame. Same default (0) as the sequence workflow.")
     parser.add_argument("--contact_ranges", default="", help="Comma-separated inclusive ranges, e.g. 0-69,1118-1209.")
     parser.add_argument("--black_mean_threshold", type=float, default=8.0)
     parser.add_argument("--black_max_threshold", type=int, default=45)
@@ -157,8 +126,8 @@ def main(argv=None) -> int:
     stylized = collect_indexed_images(args.stylized_dir)
     expected = args.expected_frames
     if expected is None:
-        max_idx = max([*source.keys(), *stylized.keys()])
-        expected = max_idx + 1
+        known_indices = [*source.keys(), *stylized.keys()]
+        expected = max(known_indices) + 1 if known_indices else 0
 
     missing_stylized = [idx for idx in range(expected) if idx not in stylized]
     out_dir = Path(args.output_dir)

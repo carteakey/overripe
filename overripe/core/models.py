@@ -2,51 +2,29 @@ import logging
 import threading
 from typing import TypedDict, List, Dict, Tuple, Optional
 
-# Pricing reference: https://ai.google.dev/gemini-api/docs/pricing (Google Gemini API, paid tier, standard pricing,
-# prompts <= 200k tokens). Update when that page changes.
+from overripe.core.catalog import MODEL_SPECS, model_spec
 
-# (input_per_1M, output_per_1M). Output price already includes thinking tokens
-# per Google's pricing page.
+# Pricing lives in the ModelSpec catalog (overripe/core/catalog.py). The dicts
+# below are computed views kept for backwards compatibility with existing
+# importers; token output rates already include thinking tokens per Google's
+# pricing page, and image prices are the 1K/2K tier (the pipeline caps frames
+# at 1920x1080, so 4K is not reachable).
 TOKEN_RATES: Dict[str, Tuple[float, float]] = {
-    "gemini-2.5-flash-image":         (0.30, 2.50),
-    "gemini-3.1-flash-lite-preview":  (0.25, 1.50),
-    "gemini-3.1-flash-image-preview": (0.50, 3.00),
-    "gemini-3-pro-image-preview":     (2.00, 12.00),
-    "gemini-3-pro-image-preview-2k":  (2.00, 12.00),
-    "gemini-nano-banana-3":           (1.50, 7.50),
-    "gemini-nano-banana-3-2k":        (1.50, 7.50),
-    "gemini-nano-banana-3-4k":        (1.50, 7.50),
-    "gemini-nano-banana-3-8k":        (1.50, 7.50),
-    "gemini-3-flash-preview":         (0.50, 3.00),
-    "gemini-3.1-pro":                 (2.00, 12.00),
-    "gemini-3.1-pro-preview":         (2.00, 12.00),
-    "gpt-image-1.5":                  (5.00, 10.00),
+    model_id: (spec.input_per_1m, spec.output_per_1m)
+    for model_id, spec in MODEL_SPECS.items()
+    if spec.input_per_1m is not None and spec.output_per_1m is not None
 }
 
-# Per-image output price at 1K or 2K resolution. The pipeline caps frames at
-# 1920x1080 (extractor.py), so 1K/2K tier applies; 4K is not reachable.
 IMAGE_OUTPUT_PRICE: Dict[str, float] = {
-    "gemini-2.5-flash-image":         0.039,
-    "gemini-3.1-flash-image-preview": 0.067,
-    "gemini-3-pro-image-preview":     0.134,
-    "gemini-3-pro-image-preview-2k":  0.134,
-    "gemini-nano-banana-3":           0.0336,
-    "gemini-nano-banana-3-2k":        0.0504,
-    "gemini-nano-banana-3-4k":        0.1134,
-    "gemini-nano-banana-3-8k":        0.3402,
-    "gpt-image-1.5":                  0.133,
-    "imagen-4.0-fast-generate-001":   0.020,
-    "imagen-4.0-generate-001":        0.040,
-    "imagen-4.0-ultra-generate-001":  0.060,
+    model_id: spec.image_output_price
+    for model_id, spec in MODEL_SPECS.items()
+    if spec.image_output_price is not None
 }
 
-# Veo: per-second price at 720p/1080p ("Standard" resolution in the pricing doc).
 VEO_RATE_PER_SEC: Dict[str, float] = {
-    "veo-3.1-fast-generate-preview": 0.15,
-    "veo-3.1-generate-preview":      0.40,
-    "veo-3.0-fast-generate-001":     0.15,
-    "veo-3.0-generate-001":          0.40,
-    "veo-2.0-generate-001":          0.35,
+    model_id: spec.veo_rate_per_sec
+    for model_id, spec in MODEL_SPECS.items()
+    if spec.veo_rate_per_sec is not None
 }
 
 # Gemini Batch API bills at 50% of interactive rates. Apply to both token and
@@ -149,30 +127,29 @@ class UsageMetrics:
         total = 0.0
         for key, bucket in self.tokens.items():
             base, is_batch = _split_key(key)
-            rates = TOKEN_RATES.get(base)
-            if rates is None:
+            spec = model_spec(base)
+            if spec is None or spec.input_per_1m is None or spec.output_per_1m is None:
                 logging.debug(f"No token rate known for {key}; excluded from cost.")
                 continue
-            in_rate, out_rate = rates
             mult = BATCH_MULT if is_batch else 1.0
-            total += (bucket["input"] / 1_000_000 * in_rate) * mult
-            total += ((bucket["output"] + bucket["thoughts"]) / 1_000_000 * out_rate) * mult
+            total += (bucket["input"] / 1_000_000 * spec.input_per_1m) * mult
+            total += ((bucket["output"] + bucket["thoughts"]) / 1_000_000 * spec.output_per_1m) * mult
         for key, n in self.images_by_model.items():
             base, is_batch = _split_key(key)
-            rate = IMAGE_OUTPUT_PRICE.get(base)
-            if rate is None:
+            spec = model_spec(base)
+            if spec is None or spec.image_output_price is None:
                 logging.debug(f"No image rate known for {key}; excluded from cost.")
                 continue
             mult = BATCH_MULT if is_batch else 1.0
-            total += n * rate * mult
+            total += n * spec.image_output_price * mult
         for key, bucket in self.videos_by_model.items():
             base, is_batch = _split_key(key)
-            rate = VEO_RATE_PER_SEC.get(base)
-            if rate is None:
+            spec = model_spec(base)
+            if spec is None or spec.veo_rate_per_sec is None:
                 logging.debug(f"No video rate known for {key}; excluded from cost.")
                 continue
             mult = BATCH_MULT if is_batch else 1.0
-            total += bucket["seconds"] * rate * mult
+            total += bucket["seconds"] * spec.veo_rate_per_sec * mult
         return total
 
     def __str__(self):

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from overripe.core.config import atomic_write_json
 from overripe.core.inputs import get_photos_from_directory
-from overripe.core.run import stylize_scenes
+from overripe.core.run import style_prompt_hash, stylize_scenes
 from overripe.workflows.common import OUTPUT_BASE, add_common_args, get_slug, run_guarded, setup
 
 
@@ -114,7 +114,13 @@ def run(argv=None) -> None:
             continue
 
         def save():
-            atomic_write_json(scenes_file, {"style": S.style.name, "scenes": scenes})
+            atomic_write_json(scenes_file, {
+                "style": S.style.name,
+                "style_slug": S.style.slug,
+                "style_prompt_hash": style_prompt_hash(S.style),
+                "model_ids": list(S.model_ids),
+                "scenes": scenes,
+            })
 
         done = stylize_scenes(
             S.client, scenes, model_ids=S.model_ids, style=S.style, stylized_dir=stylized_dir, cache_dir=S.cache_dir,

@@ -19,6 +19,7 @@ from typing import Callable, List, Optional
 
 from overripe.core import batch as batch_stylizer
 from overripe.core import styles
+from overripe.core.client import is_vertex_client
 from overripe.core.catalog import model_cache_slug, model_label, model_provider
 from overripe.core.manual import queue_manual_frames
 from overripe.core.models import UsageMetrics
@@ -90,7 +91,7 @@ def stylize_scenes(
         scene_buckets.append({"scene": scene, "need": need, "done": done})
     save()  # persist descriptions before the expensive work
 
-    if batch and getattr(client._api_client, "vertexai", False):
+    if batch and is_vertex_client(client):
         logging.warning(
             "Gemini Batch API file upload is only supported on Google AI Studio. "
             "On Google Cloud Vertex AI, batch requires Google Cloud Storage (gs://) input/output. "

@@ -7,7 +7,7 @@ from google.api_core import exceptions
 from typing import List, Optional
 
 from overripe.core.models import FrameInfo, UsageMetrics, QuotaExceededError
-from overripe.core.client import get_genai_client
+from overripe.core.client import get_genai_client, is_vertex_client
 
 from overripe.core import styles
 
@@ -128,7 +128,7 @@ def generate_scene_video(
                 with open(output_path, "wb") as f:
                     f.write(video.video.video_bytes)
             else:
-                if not getattr(client._api_client, "vertexai", False):
+                if not is_vertex_client(client):
                     client.files.download(file=video.video)
                 video.video.save(output_path)
             if metrics:

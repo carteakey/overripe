@@ -6,6 +6,7 @@ import subprocess
 from google import genai
 from google.genai import types
 
+from overripe.core.client import is_vertex_client
 from overripe.core.models import UsageMetrics
 
 def create_lowres_proxy(video_path: str, output_path: str):
@@ -40,7 +41,7 @@ def get_video_script(client: genai.Client, video_path: str, session_dir: str, me
     # 1. Prepare video content for Gemini
     video_content = None
     video_file = None
-    if getattr(client._api_client, "vertexai", False):
+    if is_vertex_client(client):
         logging.info(f"Loading {proxy_path} as inline video for Vertex AI analysis...")
         with open(proxy_path, "rb") as f:
             video_bytes = f.read()

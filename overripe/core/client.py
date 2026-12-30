@@ -66,7 +66,12 @@ def resolve_genai_config(
         is_vertex = bool((config or {}).get("vertexai"))
     else:
         # Check environment variables
-        env_vertex = env_map.get("GOOGLE_GENAI_USE_VERTEXAI") or env_map.get("GOOGLE_GENAI_USE_ENTERPRISE") or env_map.get("VERTEXAI")
+        env_vertex = (
+            env_map.get("GOOGLE_GENAI_USE_VERTEXAI")
+            or env_map.get("GOOGLE_GENAI_USE_ENTERPRISE")
+            or env_map.get("VERTEXAI")
+            or None
+        )
         if env_vertex is not None:
             is_vertex = env_vertex.lower() in ("true", "1", "yes", "t")
 
@@ -78,6 +83,7 @@ def resolve_genai_config(
         or env_map.get("GOOGLE_CLOUD_PROJECT")
         or env_map.get("GCLOUD_PROJECT")
         or env_map.get("PROJECT_ID")
+        or None
     )
 
     # 3. Location
@@ -87,6 +93,7 @@ def resolve_genai_config(
         or (config or {}).get("location")
         or env_map.get("GOOGLE_CLOUD_LOCATION")
         or env_map.get("CLOUD_ML_REGION")
+        or None
     )
 
     # 4. Credentials path
@@ -95,6 +102,7 @@ def resolve_genai_config(
         or gcp_cfg.get("credentials")
         or (config or {}).get("credentials")
         or env_map.get("GOOGLE_APPLICATION_CREDENTIALS")
+        or None
     )
 
     # 5. API key & fallback backend inference
@@ -107,8 +115,9 @@ def resolve_genai_config(
         or (config or {}).get("api_key")
         or env_map.get("GEMINI_API_KEY")
         or env_map.get("GOOGLE_API_KEY")
+        or None
     )
-    vertex_api_key = env_map.get("VERTEX_API_KEY")
+    vertex_api_key = env_map.get("VERTEX_API_KEY") or None
 
     # If is_vertex is still None, infer from project / creds vs AI Studio API key
     if is_vertex is None:
@@ -124,6 +133,7 @@ def resolve_genai_config(
             or (config or {}).get("api_key")
             or vertex_api_key
             or ai_studio_key
+            or None
         )
     else:
         resolved_api_key = ai_studio_key

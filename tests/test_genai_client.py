@@ -287,6 +287,16 @@ class TestClientPassingInModules(unittest.TestCase):
             finally:
                 os.chdir(cwd)
 
+    def test_resolve_genai_config_treats_empty_env_vars_as_none(self):
+        is_vertex, project, location, creds, api_key = resolve_genai_config(
+            env={"GEMINI_API_KEY": "", "GOOGLE_API_KEY": "", "VERTEXAI": "", "PROJECT_ID": ""}
+        )
+        self.assertFalse(is_vertex)
+        self.assertIsNone(project)
+        self.assertIsNone(location)
+        self.assertIsNone(creds)
+        self.assertIsNone(api_key)
+
     def test_stylize_pro_2k_calls_real_model_with_2k_image_config(self):
         from PIL import Image
 

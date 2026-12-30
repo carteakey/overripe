@@ -50,6 +50,24 @@ class TestBatchKeyAndRegistry(unittest.TestCase):
             compute_batch_key("pro", items),
         )
 
+    def test_compute_key_changes_on_file_content_and_sampling_params(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "f.jpg")
+            with open(path, "wb") as f:
+                f.write(b"version-1")
+            items = [{"key": "f1", "frame_path": path, "prompt": "p"}]
+            base = compute_batch_key("m", items)
+            self.assertEqual(base, compute_batch_key("m", items))
+            # Sampling params are part of the key.
+            self.assertNotEqual(base, compute_batch_key("m", items, temperature=0.9))
+            self.assertNotEqual(base, compute_batch_key("m", items, top_p=0.5))
+            self.assertNotEqual(base, compute_batch_key("m", items, top_k=10))
+            # Changing the source bytes (same path) changes the key.
+            with open(path, "wb") as f:
+                f.write(b"version-2-changed")
+            changed = compute_batch_key("m", items)
+            self.assertNotEqual(base, changed)
+
     def test_registry_roundtrip(self):
         with tempfile.TemporaryDirectory() as session_dir:
             self.assertEqual(load_registry(session_dir), {})
@@ -122,9 +140,33 @@ class TestJSONLSerialization(unittest.TestCase):
                 session_dir=d,
             )
             self.assertEqual(client.batches.create.call_args.kwargs["model"], "gemini-3-pro-image-preview")
-            with open(os.path.join(d, "batch_input.jsonl"), encoding="utf-8") as f:
+            jsonl_files = sorted(f for f in os.listdir(d) if f.startswith("batch_input_") and f.endswith(".jsonl"))
+            self.assertEqual(len(jsonl_files), 1)
+            self.assertIn("pro_2k", jsonl_files[0])
+            with open(os.path.join(d, jsonl_files[0]), encoding="utf-8") as f:
                 line = json.loads(f.readline())
             self.assertEqual(line["request"]["generation_config"]["imageConfig"], {"imageSize": "2K"})
+
+    def test_two_models_in_one_session_produce_distinct_jsonl_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            img_path = os.path.join(d, "f.png")
+            with open(img_path, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\nfake")
+            items = [{"key": "frame_000000", "frame_path": img_path, "prompt": "p"}]
+            for model_id in ("gemini-3.1-flash-image-preview", "gemini-3-pro-image-preview"):
+                client = MagicMock()
+                client.files.upload.return_value.name = "files/in"
+                client.batches.create.return_value.name = "batches/1"
+                submit_stylize_batch(client, items, model_id=model_id, session_dir=d)
+            jsonl_files = sorted(f for f in os.listdir(d) if f.startswith("batch_input_") and f.endswith(".jsonl"))
+            self.assertEqual(len(jsonl_files), 2)
+            self.assertTrue(any("flash" in name for name in jsonl_files))
+            self.assertTrue(any("pro" in name and "flash" not in name for name in jsonl_files))
+            # Neither file was overwritten by the second submission: both parse.
+            for name in jsonl_files:
+                with open(os.path.join(d, name), encoding="utf-8") as f:
+                    line = json.loads(f.readline())
+                self.assertEqual(line["key"], "frame_000000")
 
 
 class TestGetOrSubmitJob(unittest.TestCase):
@@ -191,6 +233,15 @@ class TestPolling(unittest.TestCase):
         client.batches.get.side_effect = RuntimeError("RESOURCE_EXHAUSTED: quota exceeded")
         with patch("time.sleep"), self.assertRaises(QuotaExceededError):
             poll_batch_job(client, "batches/abc", poll_interval=0, max_wait_hours=1)
+
+    def test_quota_error_carries_metrics_snapshot(self):
+        client = MagicMock()
+        client.batches.get.side_effect = RuntimeError("RESOURCE_EXHAUSTED: quota exceeded per day")
+        metrics = UsageMetrics()
+        with patch("time.sleep"):
+            with self.assertRaises(QuotaExceededError) as ctx:
+                poll_batch_job(client, "batches/abc", poll_interval=0, max_wait_hours=1, metrics=metrics)
+        self.assertIs(ctx.exception.metrics_snapshot, metrics)
 
     def test_registry_updated_on_each_poll(self):
         with tempfile.TemporaryDirectory() as session_dir:
@@ -323,6 +374,161 @@ class TestProcessResults(unittest.TestCase):
                     client, job, [], os.path.join(workdir, "o"),
                     os.path.join(workdir, "c"), "gemini-3.1-flash-image-preview",
                 )
+
+
+class TestBatchSubmitWorkflow(unittest.TestCase):
+    def _write_image(self, path, data=b"fake-image-bytes"):
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def _mock_client(self):
+        client = MagicMock()
+        client._api_client.vertexai = False
+        return client
+
+    def test_rejects_openai_and_manual_models(self):
+        from overripe.workflows import batch_submit
+        with tempfile.TemporaryDirectory() as d:
+            input_dir = os.path.join(d, "in")
+            session_dir = os.path.join(d, "session")
+            os.makedirs(input_dir)
+            self._write_image(os.path.join(input_dir, "a.jpg"))
+            for model in ("gpt-image-1.5", "chatgpt-manual", "manual-chatgpt-images"):
+                with patch.object(batch_stylizer, "get_or_submit_job") as submit_mock:
+                    rc = batch_submit.main([
+                        "--input-dir", input_dir, "--session-dir", session_dir,
+                        "--model", model, "--config", os.path.join(d, "missing.yaml"),
+                    ])
+                self.assertNotEqual(rc, 0, model)
+                submit_mock.assert_not_called()
+
+    def test_rejects_vertex_flag_cleanly(self):
+        from overripe.workflows import batch_submit
+        with tempfile.TemporaryDirectory() as d:
+            input_dir = os.path.join(d, "in")
+            session_dir = os.path.join(d, "session")
+            os.makedirs(input_dir)
+            self._write_image(os.path.join(input_dir, "a.jpg"))
+            with patch.object(batch_stylizer, "get_or_submit_job") as submit_mock:
+                rc = batch_submit.main([
+                    "--input-dir", input_dir, "--session-dir", session_dir,
+                    "--model", "nano-banana-3", "--vertexai",
+                    "--config", os.path.join(d, "missing.yaml"),
+                ])
+            self.assertNotEqual(rc, 0)
+            submit_mock.assert_not_called()
+
+    def test_rejects_vertex_client_cleanly(self):
+        from overripe.workflows import batch_submit
+        with tempfile.TemporaryDirectory() as d:
+            input_dir = os.path.join(d, "in")
+            session_dir = os.path.join(d, "session")
+            os.makedirs(input_dir)
+            self._write_image(os.path.join(input_dir, "a.jpg"))
+            client = self._mock_client()
+            client._api_client.vertexai = True
+            with patch("overripe.workflows.batch_submit.get_genai_client", return_value=client), \
+                    patch.object(batch_stylizer, "get_or_submit_job") as submit_mock:
+                rc = batch_submit.main([
+                    "--input-dir", input_dir, "--session-dir", session_dir,
+                    "--model", "nano-banana-3",
+                    "--config", os.path.join(d, "missing.yaml"),
+                ])
+            self.assertNotEqual(rc, 0)
+            submit_mock.assert_not_called()
+
+    def test_skips_cached_and_present_outputs_but_submits_rest(self):
+        from overripe.workflows import batch_submit
+        from overripe.core.catalog import model_cache_slug
+        from overripe.core.stylize import get_file_hash
+        with tempfile.TemporaryDirectory() as d:
+            input_dir = os.path.join(d, "in")
+            session_dir = os.path.join(d, "session")
+            cache_dir = os.path.join(d, "cache", "stylized", "painterly")
+            output_dir = os.path.join(session_dir, "stylized_frames")
+            os.makedirs(input_dir)
+            os.makedirs(cache_dir)
+            os.makedirs(output_dir)
+            p_a = os.path.join(input_dir, "a.jpg")
+            p_b = os.path.join(input_dir, "b.png")
+            p_c = os.path.join(input_dir, "c.webp")
+            self._write_image(p_a, b"a-bytes")
+            self._write_image(p_b, b"b-bytes")
+            self._write_image(p_c, b"c-bytes")
+            # a.jpg is in the per-style cache; b.png already has an output.
+            model_id = "gemini-nano-banana-3"
+            cached = os.path.join(cache_dir, f"{get_file_hash(p_a)}_{model_cache_slug(model_id)}.png")
+            self._write_image(cached, b"cached")
+            # Sorted order from list_photo_paths is a, b, c -> indices 0,1,2.
+            self._write_image(os.path.join(output_dir, "stylized_000001.png"), b"out")
+            client = self._mock_client()
+            with patch("overripe.workflows.batch_submit.get_genai_client", return_value=client), \
+                    patch.object(batch_stylizer, "get_or_submit_job", return_value=("batches/new", False)) as submit_mock:
+                rc = batch_submit.main([
+                    "--input-dir", input_dir, "--session-dir", session_dir,
+                    "--model", "nano-banana-3", "--cache-dir", cache_dir,
+                    "--config", os.path.join(d, "missing.yaml"),
+                ])
+            self.assertEqual(rc, 0)
+            submit_mock.assert_called_once()
+            submitted_items = submit_mock.call_args.args[1]
+            self.assertEqual([i["frame_path"] for i in submitted_items], [p_c])
+            self.assertEqual(submitted_items[0]["original_frame_index"], 2)
+
+    def test_uses_supported_extensions_case_insensitively(self):
+        from overripe.workflows import batch_submit
+        with tempfile.TemporaryDirectory() as d:
+            input_dir = os.path.join(d, "in")
+            session_dir = os.path.join(d, "session")
+            os.makedirs(input_dir)
+            for name in ("a.HEIC", "b.heif", "c.BMP", "d.TIF", "e.tiff", "f.JPG"):
+                self._write_image(os.path.join(input_dir, name), b"x")
+            self._write_image(os.path.join(input_dir, "ignore.txt"), b"x")
+            client = self._mock_client()
+            with patch("overripe.workflows.batch_submit.get_genai_client", return_value=client), \
+                    patch.object(batch_stylizer, "get_or_submit_job", return_value=("batches/new", False)) as submit_mock:
+                rc = batch_submit.main([
+                    "--input-dir", input_dir, "--session-dir", session_dir,
+                    "--model", "nano-banana-3",
+                    "--config", os.path.join(d, "missing.yaml"),
+                ])
+            self.assertEqual(rc, 0)
+            submitted_items = submit_mock.call_args.args[1]
+            self.assertEqual(len(submitted_items), 6)
+
+    def test_loads_config_defaults_for_model_and_sampling(self):
+        from overripe.workflows import batch_submit
+        with tempfile.TemporaryDirectory() as d:
+            input_dir = os.path.join(d, "in")
+            session_dir = os.path.join(d, "session")
+            os.makedirs(input_dir)
+            self._write_image(os.path.join(input_dir, "a.jpg"))
+            cfg = os.path.join(d, "config.yaml")
+            with open(cfg, "w", encoding="utf-8") as f:
+                f.write(
+                    "style: watercolor\n"
+                    "models:\n"
+                    "  stylizer:\n"
+                    "    name: flash\n"
+                    "    temperature: 0.9\n"
+                    "    top_p: 0.8\n"
+                    "    top_k: 12\n"
+                )
+            client = self._mock_client()
+            with patch("overripe.workflows.batch_submit.get_genai_client", return_value=client) as factory_mock, \
+                    patch.object(batch_stylizer, "get_or_submit_job", return_value=("batches/new", False)) as submit_mock:
+                rc = batch_submit.main([
+                    "--input-dir", input_dir, "--session-dir", session_dir,
+                    "--config", cfg,
+                ])
+            self.assertEqual(rc, 0)
+            # Config is forwarded to the client factory (vertex settings etc.).
+            self.assertIn("config", factory_mock.call_args.kwargs)
+            args = submit_mock.call_args.args
+            self.assertEqual(args[2], "gemini-3.1-flash-image-preview")
+            self.assertEqual(args[4:], (0.9, 0.8, 12))
+            # Style also comes from config.
+            self.assertIn("watercolor", submit_mock.call_args.args[1][0]["prompt"].lower())
 
 
 if __name__ == "__main__":
